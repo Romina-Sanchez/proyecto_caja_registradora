@@ -71,6 +71,57 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
+  String? _validarCorreo(String? valor) {
+    if (valor == null || valor.trim().isEmpty) {
+      return 'Ingresa tu correo electrónico.';
+    }
+
+    final correo = valor.trim();
+
+    // Evitar espacios internos.
+    if (correo.contains(RegExp(r'\s'))) {
+      return 'El correo no debe contener espacios.';
+    }
+
+    // Debe existir una sola arroba.
+    if ('@'.allMatches(correo).length != 1) {
+      return 'El correo debe contener una sola arroba.';
+    }
+
+    // Validación de estructura y dominio.
+    final expresion = RegExp(
+      r'^[a-zA-Z0-9.!#$%&\x27*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+$',
+    );
+
+    if (!expresion.hasMatch(correo)) {
+      return 'Ingresa un correo válido, por ejemplo usuario@gmail.com.';
+    }
+
+    if (correo.contains('..') ||
+        correo.startsWith('.') ||
+        correo.split('@').first.endsWith('.')) {
+      return 'El formato del correo no es válido.';
+    }
+
+    return null;
+  }
+
+  String? _validarContrasena(String? valor) {
+    if (valor == null || valor.isEmpty) {
+      return 'Ingresa tu contraseña.';
+    }
+
+    if (valor.trim().isEmpty) {
+      return 'La contraseña no puede contener solo espacios.';
+    }
+
+    if (valor.length < 6) {
+      return 'Debe tener al menos 6 caracteres.';
+    }
+
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tema = Theme.of(context);
@@ -123,18 +174,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         prefixIcon: Icon(Icons.email_outlined),
                         border: OutlineInputBorder(),
                       ),
-                      validator: (valor) {
-                        if (valor == null || valor.trim().isEmpty) {
-                          return 'Ingresa tu correo.';
-                        }
-
-                        if (!RegExp(r'^[^@]+@[^@]+\.[^@]+$')
-                            .hasMatch(valor.trim())) {
-                          return 'Ingresa un correo válido.';
-                        }
-
-                        return null;
-                      },
+                      validator: _validarCorreo,
                     ),
 
                     const SizedBox(height: 16),
@@ -159,17 +199,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-                      validator: (valor) {
-                        if (valor == null || valor.isEmpty) {
-                          return 'Ingresa tu contraseña.';
-                        }
-
-                        if (valor.length < 6) {
-                          return 'Debe tener al menos 6 caracteres.';
-                        }
-
-                        return null;
-                      },
+                      validator: _validarContrasena,
                     ),
 
                     if (_esRegistro) ...[
@@ -184,6 +214,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           border: OutlineInputBorder(),
                         ),
                         validator: (valor) {
+                          if (valor == null || valor.isEmpty) {
+                            return 'Confirma tu contraseña.';
+                          }
+
+                          if (valor.trim().isEmpty) {
+                            return 'La confirmación no puede contener solo espacios.';
+                          }
+
                           if (valor != _contrasena.text) {
                             return 'Las contraseñas no coinciden.';
                           }

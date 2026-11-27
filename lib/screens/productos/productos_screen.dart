@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/producto.dart';
 import '../../services/catalogo_service.dart';
+import 'producto_form_screen.dart';
 
 class ProductosScreen extends StatefulWidget {
   const ProductosScreen({super.key});
@@ -13,8 +14,10 @@ class ProductosScreen extends StatefulWidget {
 class _ProductosScreenState extends State<ProductosScreen> {
   List<Producto> _productos = [];
   List<String> _categorias = [];
+
   String _categoriaSeleccionada = 'Todas';
   String _busqueda = '';
+
   bool _cargando = true;
   String? _error;
 
@@ -35,12 +38,14 @@ class _ProductosScreenState extends State<ProductosScreen> {
     _cargarCatalogo();
   }
 
+  // CARGAR PRODUCTOS Y CATEGORIAS
   Future<void> _cargarCatalogo() async {
     try {
       final resultados = await CatalogoService.obtenerProductos();
       final categorias = await CatalogoService.obtenerCategorias();
 
       if (!mounted) return;
+
       setState(() {
         _productos = resultados;
         _categorias = categorias;
@@ -49,6 +54,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
       });
     } catch (e) {
       if (!mounted) return;
+
       setState(() {
         _cargando = false;
         _error = e.toString();
@@ -56,6 +62,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
     }
   }
 
+  // FILTRAR PRODUCTOS
   List<Producto> get _productosFiltrados {
     return _productos.where((producto) {
       final coincideCategoria =
@@ -63,6 +70,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
           producto.categoria == _categoriaSeleccionada;
 
       final texto = _busqueda.trim().toLowerCase();
+
       final coincideTexto =
           texto.isEmpty ||
           producto.nombre.toLowerCase().contains(texto) ||
@@ -75,15 +83,104 @@ class _ProductosScreenState extends State<ProductosScreen> {
     }).toList();
   }
 
+  // CONTAR PRODUCTOS POR CATEGORIA
   int _cantidadEnCategoria(String categoria) {
     if (categoria == 'Todas') return _productos.length;
-    return _productos.where((p) => p.categoria == categoria).length;
+
+    return _productos
+        .where((producto) => producto.categoria == categoria)
+        .length;
   }
 
+  // SELECCIONAR CATEGORIA
   void _seleccionarCategoria(String categoria) {
     setState(() {
       _categoriaSeleccionada = categoria;
     });
+  }
+
+  // REGISTRAR UN PRODUCTO NUEVO
+  Future<void> _nuevoProducto() async {
+    final resultado = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (context) => const ProductoFormScreen()),
+    );
+
+    if (resultado == true) {
+      await _cargarCatalogo();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Producto registrado correctamente')),
+      );
+    }
+  }
+
+  // EDITAR UN PRODUCTO EXISTENTE
+  Future<void> _editarProducto(Producto producto) async {
+    final resultado = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ProductoFormScreen(producto: producto),
+      ),
+    );
+
+    if (resultado == true) {
+      await _cargarCatalogo();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Producto actualizado correctamente')),
+      );
+    }
+  }
+
+  // RETIRAR UN PRODUCTO DEL CATALOGO
+  Future<void> _eliminarProducto(Producto producto) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Retirar producto'),
+          content: Text('¿Deseas retirar "${producto.nombre}" del catálogo?'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, false);
+              },
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('Retirar'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmar != true) return;
+
+    try {
+      await CatalogoService.desactivarProducto(producto.id);
+      await _cargarCatalogo();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Producto retirado del catálogo')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo retirar el producto: $e')),
+      );
+    }
   }
 
   @override
@@ -127,6 +224,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
         children: [
+          // ENCABEZADO
           Row(
             children: [
               Expanded(
@@ -144,24 +242,47 @@ class _ProductosScreenState extends State<ProductosScreen> {
               ),
             ],
           ),
+
           const SizedBox(height: 4),
+
           Text(
             '${_productos.length} productos registrados',
             style: tema.textTheme.bodyMedium?.copyWith(
               color: tema.colorScheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 18),
 
+          const SizedBox(height: 16),
+
+          // BOTON PARA AGREGAR PRODUCTOS
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _nuevoProducto,
+              icon: const Icon(Icons.add),
+              label: const Text('Nuevo producto'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // BUSCADOR
           TextField(
-            onChanged: (valor) => setState(() => _busqueda = valor),
+            onChanged: (valor) {
+              setState(() => _busqueda = valor);
+            },
             decoration: InputDecoration(
               hintText: 'Buscar nombre, marca o código...',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: _busqueda.isEmpty
                   ? null
                   : IconButton(
-                      onPressed: () => setState(() => _busqueda = ''),
+                      onPressed: () {
+                        setState(() => _busqueda = '');
+                      },
                       icon: const Icon(Icons.close),
                     ),
               border: OutlineInputBorder(
@@ -170,14 +291,17 @@ class _ProductosScreenState extends State<ProductosScreen> {
               filled: true,
             ),
           ),
+
           const SizedBox(height: 24),
 
+          // CATEGORIAS
           Text(
             'Categorías',
             style: tema.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.bold,
             ),
           ),
+
           const SizedBox(height: 12),
 
           GridView.builder(
@@ -192,8 +316,8 @@ class _ProductosScreenState extends State<ProductosScreen> {
             ),
             itemBuilder: (context, index) {
               final categoria = index == 0 ? 'Todas' : _categorias[index - 1];
+
               final seleccionada = _categoriaSeleccionada == categoria;
-              final color = tema.colorScheme.primary;
 
               return Card(
                 elevation: seleccionada ? 2 : 0,
@@ -214,7 +338,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
                           size: 28,
                           color: seleccionada
                               ? tema.colorScheme.onPrimaryContainer
-                              : color,
+                              : tema.colorScheme.primary,
                         ),
                         const SizedBox(height: 7),
                         Text(
@@ -247,6 +371,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
 
           const SizedBox(height: 26),
 
+          // TITULO DE LA LISTA
           Row(
             children: [
               Expanded(
@@ -262,8 +387,10 @@ class _ProductosScreenState extends State<ProductosScreen> {
               Text('${productos.length}'),
             ],
           ),
+
           const SizedBox(height: 12),
 
+          // PRODUCTOS
           if (productos.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 36),
@@ -273,6 +400,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
             LayoutBuilder(
               builder: (context, constraints) {
                 final ancho = constraints.maxWidth;
+
                 final columnas = ancho >= 800
                     ? 4
                     : ancho >= 520
@@ -287,7 +415,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
                     crossAxisCount: columnas,
                     crossAxisSpacing: 12,
                     mainAxisSpacing: 12,
-                    mainAxisExtent: 218,
+                    mainAxisExtent: 258,
                   ),
                   itemBuilder: (context, index) {
                     final producto = productos[index];
@@ -299,6 +427,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // IMAGEN DEL PRODUCTO
                           Expanded(
                             child: Container(
                               width: double.infinity,
@@ -309,12 +438,16 @@ class _ProductosScreenState extends State<ProductosScreen> {
                                   ? Image.network(
                                       producto.imagenPath!,
                                       fit: BoxFit.contain,
-                                      errorBuilder: (_, _, _) => Icon(
-                                        Icons.inventory_2_outlined,
-                                        size: 48,
-                                        color:
-                                            tema.colorScheme.onSurfaceVariant,
-                                      ),
+                                      errorBuilder:
+                                          (context, error, stackTrace) {
+                                            return Icon(
+                                              Icons.inventory_2_outlined,
+                                              size: 48,
+                                              color: tema
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            );
+                                          },
                                     )
                                   : Icon(
                                       Icons.inventory_2_outlined,
@@ -323,8 +456,10 @@ class _ProductosScreenState extends State<ProductosScreen> {
                                     ),
                             ),
                           ),
+
+                          // INFORMACION Y ACCIONES
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+                            padding: const EdgeInsets.fromLTRB(10, 9, 10, 4),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -336,7 +471,9 @@ class _ProductosScreenState extends State<ProductosScreen> {
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
+
                                 const SizedBox(height: 3),
+
                                 Text(
                                   [
                                     if (producto.marca.isNotEmpty)
@@ -350,13 +487,45 @@ class _ProductosScreenState extends State<ProductosScreen> {
                                     color: tema.colorScheme.onSurfaceVariant,
                                   ),
                                 ),
+
                                 const SizedBox(height: 6),
+
                                 Text(
                                   producto.precioFormateado,
                                   style: tema.textTheme.titleMedium?.copyWith(
                                     fontWeight: FontWeight.bold,
                                     color: tema.colorScheme.primary,
                                   ),
+                                ),
+
+                                // BOTONES EDITAR Y RETIRAR
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Editar producto',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 20,
+                                      ),
+                                      onPressed: () {
+                                        _editarProducto(producto);
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Retirar producto',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(
+                                        Icons.delete_outline,
+                                        size: 20,
+                                        color: tema.colorScheme.error,
+                                      ),
+                                      onPressed: () {
+                                        _eliminarProducto(producto);
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
