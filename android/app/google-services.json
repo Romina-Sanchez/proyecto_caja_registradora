@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1007146714424",
+    "project_id": "caja-inteligente",
+    "storage_bucket": "caja-inteligente.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1007146714424:android:0ca6a26a08089d2a372dcd",
+        "android_client_info": {
+          "package_name": "com.example.caja_registradora"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBgeqjb0ggRDbGa6TPbLYhjmc9jXs_PthA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
