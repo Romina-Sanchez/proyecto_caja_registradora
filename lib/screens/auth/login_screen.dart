@@ -1,0 +1,244 @@
+import 'package:flutter/material.dart';
+
+import '../../services/auth_service.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+
+  final _correo = TextEditingController();
+  final _contrasena = TextEditingController();
+  final _confirmacion = TextEditingController();
+
+  bool _esRegistro = false;
+  bool _mostrarContrasena = false;
+  bool _cargando = false;
+
+  @override
+  void dispose() {
+    _correo.dispose();
+    _contrasena.dispose();
+    _confirmacion.dispose();
+    super.dispose();
+  }
+
+  Future<void> _enviar() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    FocusScope.of(context).unfocus();
+
+    setState(() => _cargando = true);
+
+    try {
+      if (_esRegistro) {
+        await AuthService.registrar(
+          correo: _correo.text.trim(),
+          contrasena: _contrasena.text,
+        );
+      } else {
+        await AuthService.iniciarSesion(
+          correo: _correo.text.trim(),
+          contrasena: _contrasena.text,
+        );
+      }
+
+      // Firebase actualizará automáticamente el estado de sesión.
+    } catch (e) {
+      if (!mounted) return;
+
+      final mensaje = e.toString().replaceFirst('Exception: ', '');
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(mensaje)));
+    } finally {
+      if (mounted) {
+        setState(() => _cargando = false);
+      }
+    }
+  }
+
+  void _cambiarModo() {
+    setState(() {
+      _esRegistro = !_esRegistro;
+      _contrasena.clear();
+      _confirmacion.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Icon(
+                      Icons.point_of_sale_rounded,
+                      size: 76,
+                      color: tema.colorScheme.primary,
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    Text(
+                      'Caja Inteligente',
+                      textAlign: TextAlign.center,
+                      style: tema.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    Text(
+                      _esRegistro
+                          ? 'Crea tu cuenta para comenzar.'
+                          : 'Inicia sesión para acceder a tu caja.',
+                      textAlign: TextAlign.center,
+                      style: tema.textTheme.bodyLarge,
+                    ),
+
+                    const SizedBox(height: 32),
+
+                    TextFormField(
+                      controller: _correo,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Correo electrónico',
+                        prefixIcon: Icon(Icons.email_outlined),
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (valor) {
+                        if (valor == null || valor.trim().isEmpty) {
+                          return 'Ingresa tu correo.';
+                        }
+
+                        if (!RegExp(r'^[^@]+@[^@]+\.[^@]+$')
+                            .hasMatch(valor.trim())) {
+                          return 'Ingresa un correo válido.';
+                        }
+
+                        return null;
+                      },
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    TextFormField(
+                      controller: _contrasena,
+                      obscureText: !_mostrarContrasena,
+                      decoration: InputDecoration(
+                        labelText: 'Contraseña',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          onPressed: () {
+                            setState(() {
+                              _mostrarContrasena = !_mostrarContrasena;
+                            });
+                          },
+                          icon: Icon(
+                            _mostrarContrasena
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                          ),
+                        ),
+                      ),
+                      validator: (valor) {
+                        if (valor == null || valor.isEmpty) {
+                          return 'Ingresa tu contraseña.';
+                        }
+
+                        if (valor.length < 6) {
+                          return 'Debe tener al menos 6 caracteres.';
+                        }
+
+                        return null;
+                      },
+                    ),
+
+                    if (_esRegistro) ...[
+                      const SizedBox(height: 16),
+
+                      TextFormField(
+                        controller: _confirmacion,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Confirmar contraseña',
+                          prefixIcon: Icon(Icons.lock_outline),
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (valor) {
+                          if (valor != _contrasena.text) {
+                            return 'Las contraseñas no coinciden.';
+                          }
+
+                          return null;
+                        },
+                      ),
+                    ],
+
+                    const SizedBox(height: 24),
+
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: _cargando ? null : _enviar,
+                        icon: _cargando
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                _esRegistro
+                                    ? Icons.person_add_alt_1
+                                    : Icons.login,
+                              ),
+                        label: Text(
+                          _cargando
+                              ? 'Procesando...'
+                              : _esRegistro
+                              ? 'Crear cuenta'
+                              : 'Iniciar sesión',
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    TextButton(
+                      onPressed: _cargando ? null : _cambiarModo,
+                      child: Text(
+                        _esRegistro
+                            ? '¿Ya tienes cuenta? Inicia sesión'
+                            : '¿No tienes cuenta? Regístrate',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
