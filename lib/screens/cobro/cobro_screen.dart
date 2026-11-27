@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../services/carrito_service.dart';
+import '../../services/configuracion_service.dart';
 
 class PantallaCobro extends StatelessWidget {
   const PantallaCobro({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final colores = Theme.of(context).colorScheme;
     return AnimatedBuilder(
       animation: carritoService,
       builder: (context, child) {
@@ -17,9 +19,9 @@ class PantallaCobro extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Resumen de compra',
-                style: TextStyle(
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                   fontSize: 26,
                   fontWeight: FontWeight.bold,
                 ),
@@ -28,7 +30,7 @@ class PantallaCobro extends StatelessWidget {
               Text(
                 '${carritoService.cantidadProductos} unidades en tu carrito',
                 style: TextStyle(
-                  color: Colors.grey.shade600,
+                  color: colores.onSurfaceVariant,
                   fontSize: 14,
                 ),
               ),
@@ -47,7 +49,7 @@ class PantallaCobro extends StatelessWidget {
 
                           return Card(
                             elevation: 0,
-                            color: Colors.grey.shade100,
+                            color: colores.surfaceContainerLow,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),
                             ),
@@ -61,13 +63,13 @@ class PantallaCobro extends StatelessWidget {
                                         width: 48,
                                         height: 48,
                                         decoration: BoxDecoration(
-                                          color: Colors.white,
+                                          color: colores.surfaceContainerHighest,
                                           borderRadius:
                                               BorderRadius.circular(12),
                                         ),
-                                        child: const Icon(
+                                        child: Icon(
                                           Icons.shopping_bag_outlined,
-                                          color: Colors.indigo,
+                                          color: colores.primary,
                                           size: 26,
                                         ),
                                       ),
@@ -88,7 +90,7 @@ class PantallaCobro extends StatelessWidget {
                                             Text(
                                               '${producto.precioFormateado} por unidad',
                                               style: TextStyle(
-                                                color: Colors.grey.shade600,
+                                                color: colores.onSurfaceVariant,
                                                 fontSize: 13,
                                               ),
                                             ),
@@ -102,9 +104,9 @@ class PantallaCobro extends StatelessWidget {
                                             producto.id,
                                           );
                                         },
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.delete_outline,
-                                          color: Colors.redAccent,
+                                          color: colores.error,
                                         ),
                                       ),
                                     ],
@@ -123,7 +125,7 @@ class PantallaCobro extends StatelessWidget {
                                             producto.id,
                                           );
                                         },
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.remove_circle_outline,
                                         ),
                                       ),
@@ -140,9 +142,9 @@ class PantallaCobro extends StatelessWidget {
                                             producto.id,
                                           );
                                         },
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.add_circle_outline,
-                                          color: Colors.indigo,
+                                          color: colores.primary,
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -169,7 +171,7 @@ class PantallaCobro extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.indigo.shade50,
+                  color: colores.primaryContainer,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(
@@ -178,7 +180,7 @@ class PantallaCobro extends StatelessWidget {
                     Text(
                       'TOTAL A PAGAR',
                       style: TextStyle(
-                        color: Colors.indigo.shade700,
+                        color: colores.onPrimaryContainer,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 1,
                       ),
@@ -186,10 +188,10 @@ class PantallaCobro extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(
                       carritoService.totalFormateado,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 32,
                         fontWeight: FontWeight.bold,
-                        color: Colors.indigo,
+                        color: colores.onPrimaryContainer,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -198,21 +200,12 @@ class PantallaCobro extends StatelessWidget {
                       child: ElevatedButton.icon(
                         onPressed: items.isEmpty
                             ? null
-                            : () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'El siguiente paso será elegir el método de pago.',
-                                    ),
-                                  ),
-                                );
-                              },
+                            : () => _mostrarMetodosPago(context),
                         icon: const Icon(Icons.payment),
                         label: const Text('Continuar al pago'),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.indigo,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: Colors.grey.shade300,
+                          backgroundColor: colores.primary,
+                          foregroundColor: colores.onPrimary,
                           padding: const EdgeInsets.symmetric(vertical: 16),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -231,31 +224,84 @@ class PantallaCobro extends StatelessWidget {
   }
 
   Widget _construirCarritoVacio() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.shopping_cart_outlined,
-            size: 76,
-            color: Colors.grey.shade400,
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Tu carrito está vacío',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
+    return Builder(builder: (context) {
+      final colores = Theme.of(context).colorScheme;
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.shopping_cart_outlined,
+              size: 76,
+              color: colores.outline,
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Escanea o agrega productos para comenzar.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.grey.shade600),
-          ),
-        ],
+            const SizedBox(height: 16),
+            Text(
+              'Tu carrito está vacío',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Escanea o agrega productos para comenzar.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colores.onSurfaceVariant),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  Future<void> _mostrarMetodosPago(BuildContext context) async {
+    const opciones = {
+      'efectivo': ('Efectivo', Icons.money),
+      'tarjeta': ('Tarjeta', Icons.credit_card),
+      'billetera_digital': ('Billetera digital', Icons.account_balance_wallet_outlined),
+    };
+    final activos = ConfiguracionService.metodosPago.value.entries
+        .where((entry) => entry.value)
+        .map((entry) => entry.key)
+        .toList();
+
+    if (activos.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Activa al menos un método de pago en Ajustes.'),
+        ),
+      );
+      return;
+    }
+
+    final seleccionado = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Método de pago',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            for (final clave in activos)
+              ListTile(
+                leading: Icon(opciones[clave]!.$2),
+                title: Text(opciones[clave]!.$1),
+                onTap: () => Navigator.pop(context, clave),
+              ),
+          ],
+        ),
       ),
+    );
+    if (seleccionado == null || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Método seleccionado: ${opciones[seleccionado]!.$1}.')),
     );
   }
 }

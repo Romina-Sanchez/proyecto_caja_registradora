@@ -13,7 +13,8 @@ class InicioScreen extends StatefulWidget {
 }
 
 class _InicioScreenState extends State<InicioScreen> {
-  int paginaActual = 0;
+  static int _ultimaPaginaSeleccionada = 0;
+  late int paginaActual = _ultimaPaginaSeleccionada;
 
   final List<Widget> paginas = const [
     PantallaEscaneo(),
@@ -33,6 +34,7 @@ class _InicioScreenState extends State<InicioScreen> {
         onDestinationSelected: (index) {
           setState(() {
             paginaActual = index;
+            _ultimaPaginaSeleccionada = index;
           });
         },
         destinations: const [
