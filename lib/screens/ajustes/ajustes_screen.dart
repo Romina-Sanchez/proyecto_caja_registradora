@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../../widgets/ajuste_item.dart';
+import '../../services/auth_service.dart';
 
 class PantallaAjustes extends StatelessWidget {
   const PantallaAjustes({super.key});
@@ -8,7 +10,7 @@ class PantallaAjustes extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.all(22),
-      children: const [
+      children: [
         Text(
           'Ajustes',
           style: TextStyle(
@@ -42,6 +44,40 @@ class PantallaAjustes extends StatelessWidget {
           icono: Icons.info_outline,
           titulo: 'Acerca de la aplicación',
           detalle: 'Caja inteligente',
+        ),
+
+        const SizedBox(height: 28),
+
+        FilledButton.tonalIcon(
+          onPressed: () async {
+            final confirmar = await showDialog<bool>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Cerrar sesión'),
+                content: const Text('¿Deseas cerrar tu sesión actual?'),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      Navigator.pop(dialogContext, false);
+                    },
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.pop(dialogContext, true);
+                    },
+                    child: const Text('Cerrar sesión'),
+                  ),
+                ],
+              ),
+            );
+
+            if (confirmar == true) {
+              await AuthService.cerrarSesion();
+            }
+          },
+          icon: const Icon(Icons.logout),
+          label: const Text('Cerrar sesión'),
         ),
       ],
     );
