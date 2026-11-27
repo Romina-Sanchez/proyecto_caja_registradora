@@ -48,7 +48,7 @@ class CajaRegistradoraApp extends StatelessWidget {
                   data: mediaQuery.copyWith(
                     textScaler: TextScaler.linear(escala),
                   ),
-                  child: child!,
+                  child: child ?? const SizedBox.shrink(),
                 );
               },
 

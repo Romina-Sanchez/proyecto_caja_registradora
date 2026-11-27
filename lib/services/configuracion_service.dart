@@ -8,6 +8,13 @@ class ConfiguracionService {
 
   static final ValueNotifier<double> escalaTexto = ValueNotifier(1.0);
 
+  static final ValueNotifier<Map<String, bool>> metodosPago =
+      ValueNotifier(const {
+        'efectivo': true,
+        'tarjeta': true,
+        'billetera_digital': false,
+      });
+
   static Future<void> inicializar() async {
     _preferencias = await SharedPreferences.getInstance();
 
@@ -20,6 +27,13 @@ class ConfiguracionService {
     };
 
     escalaTexto.value = _preferencias.getDouble('escala_texto') ?? 1.0;
+
+    metodosPago.value = {
+      'efectivo': _preferencias.getBool('pago_efectivo') ?? true,
+      'tarjeta': _preferencias.getBool('pago_tarjeta') ?? true,
+      'billetera_digital':
+          _preferencias.getBool('pago_billetera_digital') ?? false,
+    };
   }
 
   static Future<void> cambiarTema(ThemeMode nuevoTema) async {
@@ -37,5 +51,18 @@ class ConfiguracionService {
   static Future<void> cambiarEscalaTexto(double escala) async {
     escalaTexto.value = escala;
     await _preferencias.setDouble('escala_texto', escala);
+  }
+
+  static Future<void> cambiarMetodoPago(String metodo, bool activo) async {
+    const claves = {
+      'efectivo': 'pago_efectivo',
+      'tarjeta': 'pago_tarjeta',
+      'billetera_digital': 'pago_billetera_digital',
+    };
+    final clave = claves[metodo];
+    if (clave == null) return;
+
+    metodosPago.value = {...metodosPago.value, metodo: activo};
+    await _preferencias.setBool(clave, activo);
   }
 }

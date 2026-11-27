@@ -59,6 +59,7 @@ class PantallaAjustes extends StatelessWidget {
                     const SizedBox(height: 12),
 
                     DropdownButtonFormField<ThemeMode>(
+                      key: ValueKey(temaActual),
                       initialValue: temaActual,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
@@ -172,30 +173,45 @@ class PantallaAjustes extends StatelessWidget {
 
         const SizedBox(height: 12),
 
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.money),
-                title: const Text('Efectivo'),
-                subtitle: const Text('Pago en efectivo'),
-                trailing: const Icon(Icons.check_circle, color: Colors.green),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.credit_card),
-                title: const Text('Tarjeta'),
-                subtitle: const Text('Pago con tarjeta'),
-                trailing: const Icon(Icons.schedule),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.account_balance_wallet_outlined),
-                title: const Text('Billetera digital'),
-                subtitle: const Text('Yape, Plin u otras billeteras'),
-                trailing: const Icon(Icons.schedule),
-              ),
-            ],
+        ValueListenableBuilder<Map<String, bool>>(
+          valueListenable: ConfiguracionService.metodosPago,
+          builder: (context, metodos, child) => Card(
+            child: Column(
+              children: [
+                _MetodoPagoTile(
+                  icono: Icons.money,
+                  titulo: 'Efectivo',
+                  detalle: 'Pago en efectivo',
+                  activo: metodos['efectivo'] ?? true,
+                  onChanged: (activo) => ConfiguracionService.cambiarMetodoPago(
+                    'efectivo',
+                    activo,
+                  ),
+                ),
+                const Divider(height: 1),
+                _MetodoPagoTile(
+                  icono: Icons.credit_card,
+                  titulo: 'Tarjeta',
+                  detalle: 'Pago con tarjeta',
+                  activo: metodos['tarjeta'] ?? true,
+                  onChanged: (activo) => ConfiguracionService.cambiarMetodoPago(
+                    'tarjeta',
+                    activo,
+                  ),
+                ),
+                const Divider(height: 1),
+                _MetodoPagoTile(
+                  icono: Icons.account_balance_wallet_outlined,
+                  titulo: 'Billetera digital',
+                  detalle: 'Yape, Plin u otras billeteras',
+                  activo: metodos['billetera_digital'] ?? false,
+                  onChanged: (activo) => ConfiguracionService.cambiarMetodoPago(
+                    'billetera_digital',
+                    activo,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
 
@@ -286,4 +302,29 @@ class PantallaAjustes extends StatelessWidget {
       ],
     );
   }
+}
+
+class _MetodoPagoTile extends StatelessWidget {
+  final IconData icono;
+  final String titulo;
+  final String detalle;
+  final bool activo;
+  final ValueChanged<bool> onChanged;
+
+  const _MetodoPagoTile({
+    required this.icono,
+    required this.titulo,
+    required this.detalle,
+    required this.activo,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    secondary: Icon(icono),
+    title: Text(titulo),
+    subtitle: Text('$detalle · ${activo ? 'Activado' : 'Desactivado'}'),
+    value: activo,
+    onChanged: onChanged,
+  );
 }
