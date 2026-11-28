@@ -3,6 +3,7 @@ class DetalleVenta {
   final String nombre;
   final String marca;
   final String presentacion;
+  final String categoria;
   final int cantidad;
   final int precioUnitarioCentimos;
   final int subtotalCentimos;
@@ -12,6 +13,7 @@ class DetalleVenta {
     required this.nombre,
     required this.marca,
     required this.presentacion,
+    this.categoria = '',
     required this.cantidad,
     required this.precioUnitarioCentimos,
     required this.subtotalCentimos,
@@ -29,6 +31,7 @@ class DetalleVenta {
     'producto_nombre': nombre,
     'producto_marca': marca,
     'producto_presentacion': presentacion,
+    'producto_categoria': categoria,
     'cantidad': cantidad,
     'precio_unitario_centimos': precioUnitarioCentimos,
     'subtotal_centimos': subtotalCentimos,
@@ -39,6 +42,7 @@ class DetalleVenta {
     nombre: map['producto_nombre'] as String,
     marca: map['producto_marca'] as String? ?? '',
     presentacion: map['producto_presentacion'] as String? ?? '',
+    categoria: map['producto_categoria'] as String? ?? '',
     cantidad: (map['cantidad'] as num).toInt(),
     precioUnitarioCentimos: (map['precio_unitario_centimos'] as num).toInt(),
     subtotalCentimos: (map['subtotal_centimos'] as num).toInt(),

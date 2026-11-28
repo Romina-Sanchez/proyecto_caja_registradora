@@ -1,6 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:flutter/foundation.dart';
 
 import '../models/producto.dart';
 
@@ -96,7 +96,7 @@ class DatabaseService {
 
     return openDatabase(
       ruta,
-      version: 5,
+      version: 6,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -112,13 +112,16 @@ class DatabaseService {
             presentacion TEXT NOT NULL DEFAULT '',
             imagen_path TEXT,
             activo INTEGER NOT NULL DEFAULT 1,
-            es_demo INTEGER NOT NULL DEFAULT 0
+            es_demo INTEGER NOT NULL DEFAULT 0,
+            stock_actual INTEGER NOT NULL DEFAULT 0 CHECK (stock_actual >= 0),
+            stock_minimo INTEGER NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0)
           )
         ''');
 
         await _normalizarCategorias(db);
         await _insertarProductosIniciales(db);
         await crearTablasVentas(db);
+        await crearTablaMovimientosInventario(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -144,6 +147,9 @@ class DatabaseService {
         }
         if (oldVersion < 5) {
           await crearTablasVentas(db);
+        }
+        if (oldVersion < 6) {
+          await migrarInventarioV6(db, versionAnterior: oldVersion);
         }
       },
     );
@@ -179,6 +185,7 @@ class DatabaseService {
         producto_nombre TEXT NOT NULL,
         producto_marca TEXT NOT NULL DEFAULT '',
         producto_presentacion TEXT NOT NULL DEFAULT '',
+        producto_categoria TEXT NOT NULL DEFAULT '',
         cantidad INTEGER NOT NULL CHECK (cantidad > 0),
         precio_unitario_centimos INTEGER NOT NULL CHECK (precio_unitario_centimos >= 0),
         subtotal_centimos INTEGER NOT NULL CHECK (subtotal_centimos >= 0)
@@ -198,6 +205,55 @@ class DatabaseService {
     ''');
     await db.execute('CREATE INDEX idx_ventas_fecha ON ventas(fecha DESC)');
     await db.execute('CREATE INDEX idx_ventas_estado ON ventas(estado)');
+  }
+
+  @visibleForTesting
+  static Future<void> migrarInventarioV6(
+    DatabaseExecutor db, {
+    required int versionAnterior,
+  }) async {
+    await db.execute('''
+      ALTER TABLE productos ADD COLUMN stock_actual
+      INTEGER NOT NULL DEFAULT 0 CHECK (stock_actual >= 0)
+    ''');
+    await db.execute('''
+      ALTER TABLE productos ADD COLUMN stock_minimo
+      INTEGER NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0)
+    ''');
+    // En la transición directa v4->v6, ventas se crea dentro de la misma
+    // actualización y ya incluye el campo de categoría histórica.
+    if (versionAnterior >= 5) {
+      await db.execute('''
+        ALTER TABLE detalles_venta ADD COLUMN producto_categoria
+        TEXT NOT NULL DEFAULT ''
+      ''');
+    }
+    await crearTablaMovimientosInventario(db);
+  }
+
+  @visibleForTesting
+  static Future<void> crearTablaMovimientosInventario(
+    DatabaseExecutor db,
+  ) async {
+    await db.execute('''
+      CREATE TABLE movimientos_inventario (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        producto_id TEXT NOT NULL REFERENCES productos(id),
+        tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'salida_manual', 'ajuste', 'salida_venta')),
+        cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+        stock_anterior INTEGER NOT NULL CHECK (stock_anterior >= 0),
+        stock_resultante INTEGER NOT NULL CHECK (stock_resultante >= 0),
+        fecha TEXT NOT NULL,
+        usuario_uid TEXT NOT NULL,
+        usuario_nombre TEXT NOT NULL,
+        motivo TEXT NOT NULL DEFAULT '',
+        es_demo INTEGER NOT NULL DEFAULT 0 CHECK (es_demo IN (0, 1))
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_movimientos_producto_fecha
+      ON movimientos_inventario(producto_id, fecha DESC)
+    ''');
   }
 
   Future<void> _insertarProductosIniciales(

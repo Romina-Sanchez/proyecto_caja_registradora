@@ -8,6 +8,8 @@ class Producto {
   final String presentacion;
   final String? imagenPath;
   final bool activo;
+  final int stockActual;
+  final int stockMinimo;
 
   const Producto({
     required this.id,
@@ -19,11 +21,17 @@ class Producto {
     this.presentacion = '',
     this.imagenPath,
     this.activo = true,
+    this.stockActual = 0,
+    this.stockMinimo = 0,
   });
 
   double get precio => precioCentimos / 100.0;
 
   String get precioFormateado => 'S/ ${precio.toStringAsFixed(2)}';
+
+  bool get agotado => stockActual <= 0;
+  bool get pocasExistencias => stockActual > 0 && stockActual <= stockMinimo;
+  bool get disponible => stockActual > 0;
 
   String get nombreCompleto {
     final partes = [
@@ -44,6 +52,8 @@ class Producto {
     'presentacion': presentacion,
     'imagen_path': imagenPath,
     'activo': activo ? 1 : 0,
+    'stock_actual': stockActual,
+    'stock_minimo': stockMinimo,
   };
 
   factory Producto.fromMap(Map<String, Object?> map) {
@@ -57,6 +67,8 @@ class Producto {
       presentacion: map['presentacion'] as String? ?? '',
       imagenPath: map['imagen_path'] as String?,
       activo: (map['activo'] as num?)?.toInt() != 0,
+      stockActual: (map['stock_actual'] as num?)?.toInt() ?? 0,
+      stockMinimo: (map['stock_minimo'] as num?)?.toInt() ?? 0,
     );
   }
 }
