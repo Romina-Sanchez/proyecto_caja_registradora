@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../../models/producto.dart';
@@ -95,6 +96,8 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _productosSeleccionados.clear();
     });
     try {
+      await CameraService.prepararCaptura(camara);
+      if (!mounted) return;
       final foto = await camara.takePicture();
       if (!mounted) return;
       setState(() {
@@ -443,7 +446,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -458,101 +461,110 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                   const SizedBox(height: 6),
                   Text(
                     'Escanea tus productos',
-                    style: tema.textTheme.headlineSmall?.copyWith(
+                    style: tema.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Captura una foto, revisa los resultados y confirma qué agregar.',
-                    style: tema.textTheme.bodyMedium?.copyWith(
-                      color: colores.onSurfaceVariant,
                     ),
                   ),
                 ],
               ),
             ),
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: SizedBox(
-                      height: 260,
-                      width: double.infinity,
-                      child: foto != null
-                          ? Image.file(File(foto.path), fit: BoxFit.cover)
-                          : camara != null && camara.value.isInitialized
-                          ? CameraPreview(camara)
-                          : _estadoCamara(context),
-                    ),
-                  ),
-                  if (_analizando) ...[
-                    const SizedBox(height: 16),
-                    const LinearProgressIndicator(),
-                    const SizedBox(height: 8),
-                    const Text('Analizando la foto con ML Kit y Gemini…'),
-                  ],
-                  if (_errorCamara != null) ...[
-                    const SizedBox(height: 12),
-                    _mensaje(context, _errorCamara!, Icons.camera_alt_outlined),
-                  ],
-                  if (_errorReconocimiento != null) ...[
-                    const SizedBox(height: 12),
-                    _mensaje(
-                      context,
-                      _errorReconocimiento!,
-                      Icons.error_outline,
-                      error: true,
-                    ),
-                    if (foto != null)
-                      TextButton.icon(
-                        onPressed: _analizando
-                            ? null
-                            : () => _analizarFoto(foto),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Volver a analizar'),
-                      ),
-                  ],
-                  if (_resultado != null) ...[
-                    const SizedBox(height: 16),
-                    _construirResultados(context, _resultado!),
-                  ],
-                  if (_seleccionados.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    Text(
-                      'Seleccionados para agregar',
-                      style: tema.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ..._seleccionados.entries.map(
-                      (entrada) => _tarjetaSeleccionada(
-                        context,
-                        _productosSeleccionados[entrada.key]!,
-                        entrada.value,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _confirmarYAgregar,
-                        icon: const Icon(Icons.add_shopping_cart),
-                        label: Text(
-                          'Confirmar y agregar (${_seleccionados.values.fold<int>(0, (suma, cantidad) => suma + cantidad)})',
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final mostrarPanel =
+                        _analizando ||
+                        _errorCamara != null ||
+                        _errorReconocimiento != null ||
+                        _resultado != null ||
+                        _seleccionados.isNotEmpty;
+                    final flexVisor = constraints.maxHeight < 520 ? 4 : 6;
+
+                    return Column(
+                      children: [
+                        Expanded(
+                          flex: mostrarPanel ? flexVisor : 1,
+                          child: _construirVisor(context, camara, foto),
                         ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                ],
+                        if (mostrarPanel) ...[
+                          const SizedBox(height: 10),
+                          Expanded(
+                            flex: constraints.maxHeight < 520 ? 5 : 4,
+                            child: ListView(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              children: [
+                                if (_analizando) ...[
+                                  const LinearProgressIndicator(),
+                                  const SizedBox(height: 8),
+                                  const Text(
+                                    'Analizando la foto con ML Kit y Gemini…',
+                                  ),
+                                ],
+                                if (_errorCamara != null)
+                                  _mensaje(
+                                    context,
+                                    _errorCamara!,
+                                    Icons.camera_alt_outlined,
+                                  ),
+                                if (_errorReconocimiento != null) ...[
+                                  _mensaje(
+                                    context,
+                                    _errorReconocimiento!,
+                                    Icons.error_outline,
+                                    error: true,
+                                  ),
+                                  if (foto != null)
+                                    TextButton.icon(
+                                      onPressed: _analizando
+                                          ? null
+                                          : () => _analizarFoto(foto),
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text('Volver a analizar'),
+                                    ),
+                                ],
+                                if (_resultado != null)
+                                  _construirResultados(context, _resultado!),
+                                if (_seleccionados.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Seleccionados para agregar',
+                                    style: tema.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  ..._seleccionados.entries.map(
+                                    (entrada) => _tarjetaSeleccionada(
+                                      context,
+                                      _productosSeleccionados[entrada.key]!,
+                                      entrada.value,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: FilledButton.icon(
+                                      onPressed: _confirmarYAgregar,
+                                      icon: const Icon(Icons.add_shopping_cart),
+                                      label: Text(
+                                        'Confirmar y agregar (${_seleccionados.values.fold<int>(0, (suma, cantidad) => suma + cantidad)})',
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Row(
                 children: [
                   Expanded(
@@ -630,6 +642,64 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _construirVisor(
+    BuildContext context,
+    CameraController? camara,
+    XFile? foto,
+  ) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final ancho = constraints.maxWidth;
+          final alto = constraints.maxHeight;
+          if (foto != null) {
+            return SizedBox.expand(
+              child: Image.file(File(foto.path), fit: BoxFit.cover),
+            );
+          }
+          if (camara == null || !camara.value.isInitialized) {
+            return SizedBox.expand(child: _estadoCamara(context));
+          }
+
+          final orientacion = camara.value.deviceOrientation;
+          final horizontal =
+              orientacion == DeviceOrientation.landscapeLeft ||
+              orientacion == DeviceOrientation.landscapeRight;
+          final aspectoVista = horizontal
+              ? camara.value.aspectRatio
+              : 1 / camara.value.aspectRatio;
+          final aspectoDisponible = ancho / alto;
+          final anchoVista = aspectoDisponible > aspectoVista
+              ? ancho
+              : alto * aspectoVista;
+          final altoVista = aspectoDisponible > aspectoVista
+              ? ancho / aspectoVista
+              : alto;
+
+          return ColoredBox(
+            color: Colors.black,
+            child: ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  OverflowBox(
+                    alignment: Alignment.center,
+                    minWidth: anchoVista,
+                    maxWidth: anchoVista,
+                    minHeight: altoVista,
+                    maxHeight: altoVista,
+                    child: CameraPreview(camara),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
