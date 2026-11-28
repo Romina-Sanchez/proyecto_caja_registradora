@@ -36,6 +36,8 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
   ResultadoReconocimiento? _resultado;
   String? _alternativaElegidaId;
   bool _iniciandoCamara = false;
+  bool _appActiva = true;
+  bool _reanudarCamaraAlFinalizar = false;
   bool _capturando = false;
   bool _analizando = false;
   bool _modoCodigoBarras = false;
@@ -54,28 +56,36 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
+      _appActiva = false;
       final camara = _camera;
-      _camera = null;
-      if (camara != null) unawaited(camara.dispose());
-    } else if (state == AppLifecycleState.resumed &&
-        _fotoCapturada == null &&
-        !_iniciandoCamara) {
-      _activarCamara();
+      if (camara != null) {
+        setState(() => _camera = null);
+        unawaited(_liberarCamaraDespuesDelFrame(camara));
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _appActiva = true;
+      if (_fotoCapturada != null) return;
+      if (_iniciandoCamara) {
+        _reanudarCamaraAlFinalizar = true;
+      } else {
+        _activarCamara();
+      }
     }
   }
 
   Future<void> _activarCamara() async {
-    if (_iniciandoCamara || _camera != null) return;
+    if (!_appActiva || _iniciandoCamara || _camera != null) return;
     setState(() {
       _iniciandoCamara = true;
       _errorCamara = null;
     });
     try {
       final camara = await CameraService.crearControlador();
-      if (!mounted) {
-        await camara.dispose();
+      if (!mounted || !_appActiva) {
+        await _liberarCamara(camara);
         return;
       }
       setState(() => _camera = camara);
@@ -91,7 +101,14 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         );
       }
     } finally {
-      if (mounted) setState(() => _iniciandoCamara = false);
+      if (mounted) {
+        setState(() => _iniciandoCamara = false);
+        final reanudar = _reanudarCamaraAlFinalizar;
+        _reanudarCamaraAlFinalizar = false;
+        if (reanudar && _appActiva && _fotoCapturada == null) {
+          _activarCamara();
+        }
+      }
     }
   }
 
@@ -113,13 +130,18 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _formatoCodigoNoCompatible = false;
       _errorReconocimiento = null;
     });
-    if (usarCodigoBarras && camara != null) {
+    if (usarCodigoBarras &&
+        camara != null &&
+        identical(_camera, camara) &&
+        _appActiva) {
       await _iniciarStreamCodigo(camara);
     }
   }
 
   Future<void> _iniciarStreamCodigo(CameraController camara) async {
     if (!mounted ||
+        !identical(_camera, camara) ||
+        !_appActiva ||
         !camara.value.isInitialized ||
         camara.value.isStreamingImages) {
       return;
@@ -146,6 +168,23 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     } on CameraException {
       // La cámara puede haberse detenido al cambiar el ciclo de vida.
     }
+  }
+
+  Future<void> _liberarCamara(CameraController camara) async {
+    try {
+      await camara.dispose();
+    } on CameraException catch (error) {
+      debugPrint('No se pudo liberar el controlador de cámara: $error');
+    } catch (error) {
+      debugPrint('Error al liberar el controlador de cámara: $error');
+    }
+  }
+
+  Future<void> _liberarCamaraDespuesDelFrame(CameraController camara) async {
+    // CameraPreview escucha el controlador. Espera a que setState quite ese
+    // widget del árbol antes de destruir el ValueNotifier de la cámara.
+    await WidgetsBinding.instance.endOfFrame;
+    await _liberarCamara(camara);
   }
 
   void _procesarFrameCodigo(CameraImage imagen) {
@@ -246,7 +285,13 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         });
         return;
       }
-      carritoService.agregarProducto(producto);
+      final errorStock = await carritoService.agregarProducto(producto);
+      if (!mounted) return;
+      if (errorStock != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorStock)));
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Producto agregado al carrito.')),
       );
@@ -280,14 +325,14 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     try {
       await _detenerStreamCodigo(camara);
       await CameraService.prepararCaptura(camara);
-      if (!mounted) return;
+      if (!mounted || !identical(_camera, camara) || !_appActiva) return;
       final foto = await camara.takePicture();
-      if (!mounted) return;
+      if (!mounted || !identical(_camera, camara) || !_appActiva) return;
       setState(() {
         _fotoCapturada = foto;
         _camera = null;
       });
-      await camara.dispose();
+      await _liberarCamaraDespuesDelFrame(camara);
       await _analizarFoto(foto);
     } on CameraException catch (error) {
       if (mounted) {
@@ -451,81 +496,12 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
   }
 
   Future<void> _buscarManualmente({bool paraCodigoBarras = false}) async {
-    final controller = TextEditingController();
     final producto = await showModalBottomSheet<Producto>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, actualizar) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              8,
-              16,
-              MediaQuery.viewInsetsOf(context).bottom + 16,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Buscar en el catálogo',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onChanged: (_) => actualizar(() {}),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 300,
-                  child: FutureBuilder<List<Producto>>(
-                    future: CatalogoService.buscar(controller.text),
-                    builder: (context, snapshot) {
-                      if (snapshot.hasError) {
-                        return const Center(
-                          child: Text('No se pudo cargar el catálogo.'),
-                        );
-                      }
-                      if (!snapshot.hasData) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      final productos = snapshot.data!;
-                      if (productos.isEmpty) {
-                        return const Center(
-                          child: Text('No hay coincidencias.'),
-                        );
-                      }
-                      return ListView.builder(
-                        itemCount: productos.length,
-                        itemBuilder: (context, index) {
-                          final producto = productos[index];
-                          return ListTile(
-                            leading: ProductoImagen(
-                              producto: producto,
-                              width: 48,
-                              height: 48,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            title: Text(producto.nombreCompleto),
-                            subtitle: Text(
-                              '${producto.categoria} · ${producto.precioFormateado}',
-                            ),
-                            onTap: () => Navigator.pop(context, producto),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => const _BusquedaCatalogoSheet(),
     );
-    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
     if (producto == null || !mounted) return;
     if (paraCodigoBarras) {
       setState(() {
@@ -579,25 +555,13 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     try {
       // Comprueba una vez más los IDs y el estado activo en SQLite justo antes
       // de tocar el carrito.
-      final catalogoActual = await CatalogoService.obtenerProductos();
-      final activos = {for (final p in catalogoActual) p.id: p};
-      var unidadesAgregadas = 0;
-      for (final seleccion in _seleccionados.entries) {
-        final producto = activos[seleccion.key];
-        if (producto == null) continue;
-        for (var i = 0; i < seleccion.value; i++) {
-          carritoService.agregarProducto(producto);
-          unidadesAgregadas++;
-        }
-      }
+      final cantidades = Map<String, int>.of(_seleccionados);
+      final unidadesAgregadas = cantidades.values.fold<int>(0, (a, b) => a + b);
+      final errorStock = await carritoService.agregarCantidades(cantidades);
       if (!mounted) return;
-      if (unidadesAgregadas == 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Los productos seleccionados ya no están activos.'),
-          ),
-        );
-        _limpiarResultado();
+      if (errorStock != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorStock)));
         return;
       }
       final etiqueta = unidadesAgregadas == 1 ? 'producto' : 'productos';
@@ -638,9 +602,11 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
 
   @override
   void dispose() {
+    _appActiva = false;
     WidgetsBinding.instance.removeObserver(this);
     final camara = _camera;
-    if (camara != null) unawaited(camara.dispose());
+    _camera = null;
+    if (camara != null) unawaited(_liberarCamaraDespuesDelFrame(camara));
     unawaited(_reconocimiento.dispose());
     unawaited(_codigoBarras.dispose());
     super.dispose();
@@ -1367,4 +1333,87 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       ),
     );
   }
+}
+
+class _BusquedaCatalogoSheet extends StatefulWidget {
+  const _BusquedaCatalogoSheet();
+
+  @override
+  State<_BusquedaCatalogoSheet> createState() => _BusquedaCatalogoSheetState();
+}
+
+class _BusquedaCatalogoSheetState extends State<_BusquedaCatalogoSheet> {
+  final TextEditingController _busqueda = TextEditingController();
+
+  @override
+  void dispose() {
+    _busqueda.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        MediaQuery.viewInsetsOf(context).bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _busqueda,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Buscar en el catálogo',
+              prefixIcon: Icon(Icons.search),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 300,
+            child: FutureBuilder<List<Producto>>(
+              future: CatalogoService.buscar(_busqueda.text),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text('No se pudo cargar el catálogo.'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final productos = snapshot.data!;
+                if (productos.isEmpty) {
+                  return const Center(child: Text('No hay coincidencias.'));
+                }
+                return ListView.builder(
+                  itemCount: productos.length,
+                  itemBuilder: (context, index) {
+                    final producto = productos[index];
+                    return ListTile(
+                      leading: ProductoImagen(
+                        producto: producto,
+                        width: 48,
+                        height: 48,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      title: Text(producto.nombreCompleto),
+                      subtitle: Text(
+                        '${producto.categoria} · ${producto.precioFormateado}',
+                      ),
+                      onTap: () => Navigator.pop(context, producto),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

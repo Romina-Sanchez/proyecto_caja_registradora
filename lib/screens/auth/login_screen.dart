@@ -74,104 +74,11 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _recuperarContrasena() async {
-    final controller = TextEditingController(text: _correo.text.trim());
-    final formKey = GlobalKey<FormState>();
-    var enviando = false;
-    String? error;
-
     final enviado = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, actualizarDialogo) => AlertDialog(
-          title: const Text('Restablecer contraseña'),
-          content: Form(
-            key: formKey,
-            autovalidateMode: AutovalidateMode.onUserInteraction,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Escribe el correo de tu cuenta para recibir el enlace.',
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: controller,
-                  autofocus: true,
-                  maxLength: 254,
-                  buildCounter: (
-                    context, {
-                    required currentLength,
-                    required isFocused,
-                    maxLength,
-                  }) => null,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'Correo electrónico',
-                    prefixIcon: Icon(Icons.email_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: Validadores.correo,
-                  onChanged: (_) => actualizarDialogo(() => error = null),
-                ),
-                if (error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: enviando ? null : () => Navigator.pop(dialogContext),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: enviando || Validadores.correo(controller.text) != null
-                  ? null
-                  : () async {
-                      if (!formKey.currentState!.validate()) return;
-                      actualizarDialogo(() => enviando = true);
-                      try {
-                        await AuthService.enviarCorreoRestablecimiento(
-                          correo: controller.text,
-                        );
-                        if (dialogContext.mounted) {
-                          Navigator.pop(dialogContext, true);
-                        }
-                      } catch (e) {
-                        if (dialogContext.mounted) {
-                          actualizarDialogo(
-                            () => error = e.toString().replaceFirst(
-                              'Exception: ',
-                              '',
-                            ),
-                          );
-                        }
-                      } finally {
-                        if (dialogContext.mounted) {
-                          actualizarDialogo(() => enviando = false);
-                        }
-                      }
-                    },
-              child: enviando
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Enviar enlace'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) =>
+          _DialogoRestablecerContrasena(correoInicial: _correo.text.trim()),
     );
-    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
     if (enviado == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -362,4 +269,114 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+class _DialogoRestablecerContrasena extends StatefulWidget {
+  const _DialogoRestablecerContrasena({required this.correoInicial});
+
+  final String correoInicial;
+
+  @override
+  State<_DialogoRestablecerContrasena> createState() =>
+      _DialogoRestablecerContrasenaState();
+}
+
+class _DialogoRestablecerContrasenaState
+    extends State<_DialogoRestablecerContrasena> {
+  late final TextEditingController _correo = TextEditingController(
+    text: widget.correoInicial,
+  );
+  final _formKey = GlobalKey<FormState>();
+  bool _enviando = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    // El State del diálogo posee este controller y sus TextFormField hijos.
+    // Flutter desmonta primero los campos y luego llama a este dispose.
+    _correo.dispose();
+    super.dispose();
+  }
+
+  Future<void> _enviar() async {
+    if (_enviando || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _enviando = true;
+      _error = null;
+    });
+    try {
+      await AuthService.enviarCorreoRestablecimiento(correo: _correo.text);
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.toString().replaceFirst('Exception: ', '');
+          _enviando = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Restablecer contraseña'),
+    content: Form(
+      key: _formKey,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Escribe el correo de tu cuenta para recibir el enlace.'),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _correo,
+            autofocus: true,
+            maxLength: 254,
+            buildCounter: (
+              context, {
+              required currentLength,
+              required isFocused,
+              maxLength,
+            }) => null,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Correo electrónico',
+              prefixIcon: Icon(Icons.email_outlined),
+              border: OutlineInputBorder(),
+            ),
+            validator: Validadores.correo,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _enviando ? null : () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: _enviando || Validadores.correo(_correo.text) != null
+            ? null
+            : _enviar,
+        child: _enviando
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Text('Enviar enlace'),
+      ),
+    ],
+  );
 }
