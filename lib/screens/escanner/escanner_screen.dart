@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../../models/producto.dart';
+import '../../models/scan_result.dart';
 import '../../services/camera_service.dart';
 import '../../services/carrito_service.dart';
 import '../../services/catalogo_service.dart';
+import '../../services/reconocimiento_service.dart';
 
 class PantallaEscaneo extends StatefulWidget {
   const PantallaEscaneo({super.key});
@@ -18,12 +22,17 @@ class PantallaEscaneo extends StatefulWidget {
 class _PantallaEscaneoState extends State<PantallaEscaneo>
     with WidgetsBindingObserver {
   CameraController? _camera;
+  final ReconocimientoService _reconocimiento = ReconocimientoService();
+  final Map<String, int> _seleccionados = {};
+  final Map<String, Producto> _productosSeleccionados = {};
   String? _errorCamara;
+  String? _errorReconocimiento;
   XFile? _fotoCapturada;
-  Producto? _productoDetectado;
-  int _siguienteProducto = 0;
+  ResultadoReconocimiento? _resultado;
+  String? _alternativaElegidaId;
   bool _iniciandoCamara = false;
   bool _capturando = false;
+  bool _analizando = false;
 
   @override
   void initState() {
@@ -33,13 +42,14 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final camera = _camera;
-    if (camera == null) return;
-
-    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      camera.dispose();
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      final camara = _camera;
       _camera = null;
-    } else if (state == AppLifecycleState.resumed && _fotoCapturada == null) {
+      if (camara != null) unawaited(camara.dispose());
+    } else if (state == AppLifecycleState.resumed &&
+        _fotoCapturada == null &&
+        !_iniciandoCamara) {
       _activarCamara();
     }
   }
@@ -50,44 +60,58 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _iniciandoCamara = true;
       _errorCamara = null;
     });
-
     try {
-      final camera = await CameraService.crearControlador();
+      final camara = await CameraService.crearControlador();
       if (!mounted) {
-        await camera.dispose();
+        await camara.dispose();
         return;
       }
-      setState(() => _camera = camera);
+      setState(() => _camera = camara);
     } on CameraException catch (error) {
       if (mounted) {
         setState(() => _errorCamara = CameraService.mensajeError(error));
       }
     } catch (_) {
-      if (mounted) setState(() => _errorCamara = 'No se pudo encontrar o iniciar una cámara.');
+      if (mounted) {
+        setState(
+          () => _errorCamara = 'No se pudo encontrar o iniciar una cámara. Puedes buscar el producto manualmente.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _iniciandoCamara = false);
     }
   }
 
   Future<void> _capturarProducto() async {
-    final camera = _camera;
-    if (camera == null || !camera.value.isInitialized || _capturando) return;
-    setState(() => _capturando = true);
+    final camara = _camera;
+    if (camara == null || !camara.value.isInitialized || _capturando) return;
+
+    setState(() {
+      _capturando = true;
+      _errorReconocimiento = null;
+      _resultado = null;
+      _alternativaElegidaId = null;
+      _seleccionados.clear();
+      _productosSeleccionados.clear();
+    });
     try {
-      final foto = await camera.takePicture();
+      final foto = await camara.takePicture();
       if (!mounted) return;
-      final productos = CatalogoService.productos;
       setState(() {
         _fotoCapturada = foto;
-        _productoDetectado = productos[_siguienteProducto % productos.length];
-        _siguienteProducto++;
+        _camera = null;
       });
-      await camera.dispose();
-      if (mounted) setState(() => _camera = null);
-    } on CameraException catch (_) {
+      await camara.dispose();
+      await _analizarFoto(foto);
+    } on CameraException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No se pudo capturar la foto. Inténtalo otra vez.')),
+        setState(() => _errorCamara = CameraService.mensajeError(error));
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () =>
+              _errorCamara = 'No se pudo capturar la foto. Inténtalo otra vez.',
         );
       }
     } finally {
@@ -95,127 +119,121 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     }
   }
 
-  Future<void> _corregirProducto() async {
-    final seleccionado = await showModalBottomSheet<Producto>(
+  Future<void> _analizarFoto(XFile foto) async {
+    setState(() {
+      _analizando = true;
+      _errorReconocimiento = null;
+    });
+    try {
+      final resultado = await _reconocimiento.analizarFotografia(
+        rutaFoto: foto.path,
+        bytesFoto: await foto.readAsBytes(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _resultado = resultado;
+        for (final producto in resultado.coincidencias) {
+          _productosSeleccionados[producto.id] = producto;
+          _seleccionados.update(
+            producto.id,
+            (cantidad) => cantidad + 1,
+            ifAbsent: () => 1,
+          );
+        }
+        for (final producto in resultado.alternativas) {
+          _productosSeleccionados[producto.id] = producto;
+        }
+      });
+    } on TimeoutException {
+      if (mounted) {
+        setState(
+          () => _errorReconocimiento = 'Gemini tardó demasiado en responder. Revisa tu conexión e inténtalo otra vez.',
+        );
+      }
+    } on SocketException {
+      if (mounted) {
+        setState(
+          () => _errorReconocimiento = 'No hay conexión a internet. Puedes buscar el producto manualmente.',
+        );
+      }
+    } on http.ClientException {
+      if (mounted) {
+        setState(
+          () => _errorReconocimiento = 'No se pudo conectar con Gemini. Revisa tu conexión e inténtalo otra vez.',
+        );
+      }
+    } on HttpException catch (error) {
+      if (mounted) {
+        setState(() => _errorReconocimiento = _mensajeHttp(error.message));
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _errorReconocimiento = error is StateError
+              ? error.message.toString()
+              : 'No se pudo analizar la fotografía. Puedes buscar el producto manualmente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _analizando = false);
+    }
+  }
+
+  String _mensajeHttp(String mensaje) {
+    final lower = mensaje.toLowerCase();
+    if (lower.contains('api key') || lower.contains('api_key')) {
+      return 'La clave de Gemini no es válida. Revisa GEMINI_API_KEY.';
+    }
+    if (lower.contains('not found') || lower.contains('not supported')) {
+      return 'El modelo de Gemini no está disponible para esta API key.';
+    }
+    if (lower.contains('quota') || lower.contains('rate limit')) {
+      return 'Se alcanzó el límite de solicitudes de Gemini. Inténtalo más tarde.';
+    }
+    return 'Gemini respondió con un error. Puedes buscar el producto manualmente.';
+  }
+
+  Future<Producto?> _elegirProducto({
+    String titulo = 'Selecciona un producto',
+  }) async {
+    final catalogo = await CatalogoService.obtenerProductos();
+    if (!mounted) return null;
+    return showModalBottomSheet<Producto>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(8, 8, 8, 12),
-              child: Text('Selecciona el producto correcto', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            ),
-            ...CatalogoService.productos.map(
-              (producto) => ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.inventory_2_outlined)),
-                title: Text(producto.nombre),
-                subtitle: Text('${producto.categoria} · ${producto.precioFormateado}'),
-                onTap: () => Navigator.pop(context, producto),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (seleccionado != null && mounted) setState(() => _productoDetectado = seleccionado);
-  }
-
-  void _agregarAlCarrito() {
-    final producto = _productoDetectado;
-    if (producto == null) return;
-    carritoService.agregarProducto(producto);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${producto.nombre} agregado al carrito.')),
-    );
-    setState(() {
-      _productoDetectado = null;
-      _fotoCapturada = null;
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _camera?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final producto = _productoDetectado;
-    final camera = _camera;
-
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FB),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(22),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.72,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('CAJA INTELIGENTE', style: TextStyle(color: Color(0xFF6366F1), fontWeight: FontWeight.bold, letterSpacing: 1.5, fontSize: 12)),
-              const SizedBox(height: 8),
-              const Text('Escanea tus productos', style: TextStyle(fontSize: 27, fontWeight: FontWeight.bold, color: Color(0xFF172033))),
-              const SizedBox(height: 8),
-              const Text('Captura el producto y confirma el resultado antes de agregarlo.', style: TextStyle(color: Color(0xFF64748B), height: 1.5)),
-              const SizedBox(height: 20),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(24),
-                  child: Container(
-                    width: double.infinity,
-                    decoration: BoxDecoration(color: const Color(0xFFE9ECF4), border: Border.all(color: const Color(0xFFD8DDEA))),
-                    child: _fotoCapturada != null
-                        ? Image.file(File(_fotoCapturada!.path), fit: BoxFit.cover)
-                        : camera != null && camera.value.isInitialized
-                            ? CameraPreview(camera)
-                            : _construirEstadoCamara(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    titulo,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
               ),
-              if (producto != null) ...[
-                const Padding(
-                  padding: EdgeInsets.only(top: 10),
-                  child: Text(
-                    'Identificación de prueba: verifica el resultado',
-                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                  child: Row(
-                    children: [
-                      const CircleAvatar(backgroundColor: Color(0xFFE7E7FF), child: Icon(Icons.inventory_2_outlined, color: Color(0xFF4F46E5))),
-                      const SizedBox(width: 10),
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(producto.nombre, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${producto.categoria} · ${producto.precioFormateado}', style: const TextStyle(color: Color(0xFF64748B)))])),
-                      IconButton(tooltip: 'Corregir producto', onPressed: _corregirProducto, icon: const Icon(Icons.edit_outlined, color: Color(0xFF4F46E5))),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(width: double.infinity, height: 50, child: FilledButton.icon(onPressed: _agregarAlCarrito, icon: const Icon(Icons.add_shopping_cart), label: const Text('Confirmar y agregar al carrito'))),
-              ],
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: FilledButton.icon(
-                  onPressed: _capturando || _iniciandoCamara
-                      ? null
-                      : _fotoCapturada != null
-                          ? () => setState(() { _fotoCapturada = null; _productoDetectado = null; })
-                          : camera == null
-                              ? _activarCamara
-                              : _capturarProducto,
-                  icon: Icon(_fotoCapturada != null ? Icons.refresh : camera == null ? Icons.camera_alt_outlined : Icons.photo_camera),
-                  label: Text(_iniciandoCamara ? 'Iniciando cámara…' : _capturando ? 'Capturando…' : _fotoCapturada != null ? 'Tomar otra foto' : camera == null ? 'Activar cámara' : 'Capturar producto'),
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4F46E5), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                ),
+              Expanded(
+                child: catalogo.isEmpty
+                    ? const Center(child: Text('No hay productos activos.'))
+                    : ListView.builder(
+                        itemCount: catalogo.length,
+                        itemBuilder: (context, index) {
+                          final producto = catalogo[index];
+                          return ListTile(
+                            leading: const Icon(Icons.inventory_2_outlined),
+                            title: Text(producto.nombreCompleto),
+                            subtitle: Text(
+                              '${producto.categoria} · ${producto.precioFormateado}',
+                            ),
+                            onTap: () => Navigator.pop(context, producto),
+                          );
+                        },
+                      ),
               ),
             ],
           ),
@@ -224,18 +242,603 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     );
   }
 
-  Widget _construirEstadoCamara() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
+  Future<void> _corregirProducto(String id) async {
+    final producto = await _elegirProducto(titulo: 'Corrige el producto');
+    if (producto == null || !mounted) return;
+    setState(() {
+      final cantidad = _seleccionados.remove(id);
+      _productosSeleccionados.remove(id);
+      _productosSeleccionados[producto.id] = producto;
+      if (cantidad != null && cantidad > 0) {
+        _seleccionados.update(
+          producto.id,
+          (actual) => actual + cantidad,
+          ifAbsent: () => cantidad,
+        );
+      }
+    });
+  }
+
+  Future<void> _buscarManualmente() async {
+    final controller = TextEditingController();
+    final producto = await showModalBottomSheet<Producto>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, actualizar) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              MediaQuery.viewInsetsOf(context).bottom + 16,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Buscar en el catálogo',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (_) => actualizar(() {}),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 300,
+                  child: FutureBuilder<List<Producto>>(
+                    future: CatalogoService.buscar(controller.text),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return const Center(
+                          child: Text('No se pudo cargar el catálogo.'),
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final productos = snapshot.data!;
+                      if (productos.isEmpty) {
+                        return const Center(
+                          child: Text('No hay coincidencias.'),
+                        );
+                      }
+                      return ListView.builder(
+                        itemCount: productos.length,
+                        itemBuilder: (context, index) {
+                          final producto = productos[index];
+                          return ListTile(
+                            title: Text(producto.nombreCompleto),
+                            subtitle: Text(
+                              '${producto.categoria} · ${producto.precioFormateado}',
+                            ),
+                            onTap: () => Navigator.pop(context, producto),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (producto == null || !mounted) return;
+    _sumarSeleccion(producto);
+  }
+
+  void _sumarSeleccion(Producto producto) {
+    setState(() {
+      _productosSeleccionados[producto.id] = producto;
+      _seleccionados.update(
+        producto.id,
+        (cantidad) => cantidad + 1,
+        ifAbsent: () => 1,
+      );
+    });
+  }
+
+  void _elegirAlternativa(Producto producto) {
+    setState(() {
+      for (final alternativa
+          in _resultado?.alternativas ?? const <Producto>[]) {
+        if (alternativa.id == producto.id) continue;
+        _seleccionados.remove(alternativa.id);
+        _productosSeleccionados.remove(alternativa.id);
+      }
+      _alternativaElegidaId = producto.id;
+      _productosSeleccionados[producto.id] = producto;
+      _seleccionados[producto.id] = 1;
+    });
+  }
+
+  void _cambiarCantidad(String id, int delta) {
+    setState(() {
+      final nuevaCantidad = (_seleccionados[id] ?? 0) + delta;
+      if (nuevaCantidad <= 0) {
+        _seleccionados.remove(id);
+      } else {
+        _seleccionados[id] = nuevaCantidad;
+      }
+    });
+  }
+
+  Future<void> _confirmarYAgregar() async {
+    if (_seleccionados.isEmpty) return;
+    try {
+      // Comprueba una vez más los IDs y el estado activo en SQLite justo antes
+      // de tocar el carrito.
+      final catalogoActual = await CatalogoService.obtenerProductos();
+      final activos = {for (final p in catalogoActual) p.id: p};
+      var unidadesAgregadas = 0;
+      for (final seleccion in _seleccionados.entries) {
+        final producto = activos[seleccion.key];
+        if (producto == null) continue;
+        for (var i = 0; i < seleccion.value; i++) {
+          carritoService.agregarProducto(producto);
+          unidadesAgregadas++;
+        }
+      }
+      if (!mounted) return;
+      if (unidadesAgregadas == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Los productos seleccionados ya no están activos.'),
+          ),
+        );
+        _limpiarResultado();
+        return;
+      }
+      final etiqueta = unidadesAgregadas == 1 ? 'producto' : 'productos';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$unidadesAgregadas $etiqueta agregado(s) al carrito.'),
+        ),
+      );
+      _limpiarResultado();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo comprobar el catálogo.')),
+        );
+      }
+    }
+  }
+
+  void _limpiarResultado() {
+    setState(() {
+      _resultado = null;
+      _alternativaElegidaId = null;
+      _fotoCapturada = null;
+      _errorReconocimiento = null;
+      _seleccionados.clear();
+      _productosSeleccionados.clear();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    final camara = _camera;
+    if (camara != null) unawaited(camara.dispose());
+    unawaited(_reconocimiento.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final colores = tema.colorScheme;
+    final foto = _fotoCapturada;
+    final camara = _camera;
+
+    return Scaffold(
+      body: SafeArea(
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(_errorCamara == null ? Icons.center_focus_strong : Icons.no_photography_outlined, size: 68, color: const Color(0xFF4F46E5)),
-            const SizedBox(height: 14),
-            Text(_errorCamara == null ? 'La cámara está lista para iniciar' : 'Cámara no disponible', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF172033)), textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            Text(_errorCamara ?? 'Al activar la cámara podrás capturar una foto del producto.', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF64748B), height: 1.5)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'CAJA INTELIGENTE',
+                    style: tema.textTheme.labelLarge?.copyWith(
+                      color: colores.primary,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Escanea tus productos',
+                    style: tema.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Captura una foto, revisa los resultados y confirma qué agregar.',
+                    style: tema.textTheme.bodyMedium?.copyWith(
+                      color: colores.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: SizedBox(
+                      height: 260,
+                      width: double.infinity,
+                      child: foto != null
+                          ? Image.file(File(foto.path), fit: BoxFit.cover)
+                          : camara != null && camara.value.isInitialized
+                          ? CameraPreview(camara)
+                          : _estadoCamara(context),
+                    ),
+                  ),
+                  if (_analizando) ...[
+                    const SizedBox(height: 16),
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 8),
+                    const Text('Analizando la foto con ML Kit y Gemini…'),
+                  ],
+                  if (_errorCamara != null) ...[
+                    const SizedBox(height: 12),
+                    _mensaje(context, _errorCamara!, Icons.camera_alt_outlined),
+                  ],
+                  if (_errorReconocimiento != null) ...[
+                    const SizedBox(height: 12),
+                    _mensaje(
+                      context,
+                      _errorReconocimiento!,
+                      Icons.error_outline,
+                      error: true,
+                    ),
+                    if (foto != null)
+                      TextButton.icon(
+                        onPressed: _analizando
+                            ? null
+                            : () => _analizarFoto(foto),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Volver a analizar'),
+                      ),
+                  ],
+                  if (_resultado != null) ...[
+                    const SizedBox(height: 16),
+                    _construirResultados(context, _resultado!),
+                  ],
+                  if (_seleccionados.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    Text(
+                      'Seleccionados para agregar',
+                      style: tema.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ..._seleccionados.entries.map(
+                      (entrada) => _tarjetaSeleccionada(
+                        context,
+                        _productosSeleccionados[entrada.key]!,
+                        entrada.value,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _confirmarYAgregar,
+                        icon: const Icon(Icons.add_shopping_cart),
+                        label: Text(
+                          'Confirmar y agregar (${_seleccionados.values.fold<int>(0, (suma, cantidad) => suma + cantidad)})',
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _analizando ? null : _buscarManualmente,
+                      icon: const Icon(Icons.search),
+                      label: const Text('Buscar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _analizando || _capturando || _iniciandoCamara
+                          ? null
+                          : foto != null
+                          ? _limpiarResultado
+                          : camara == null
+                          ? _activarCamara
+                          : _capturarProducto,
+                      icon: Icon(
+                        foto != null
+                            ? Icons.refresh
+                            : camara == null
+                            ? Icons.camera_alt_outlined
+                            : Icons.photo_camera,
+                      ),
+                      label: Text(
+                        _iniciandoCamara
+                            ? 'Iniciando…'
+                            : _capturando
+                            ? 'Capturando…'
+                            : foto != null
+                            ? 'Tomar otra foto'
+                            : camara == null
+                            ? 'Activar cámara'
+                            : 'Capturar foto',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _estadoCamara(BuildContext context) {
+    final colores = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: colores.surfaceContainerHighest,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                _errorCamara == null
+                    ? Icons.center_focus_strong
+                    : Icons.no_photography_outlined,
+                size: 56,
+                color: colores.primary,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _errorCamara == null
+                    ? 'Activa la cámara para capturar un producto'
+                    : 'Cámara no disponible',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _mensaje(
+    BuildContext context,
+    String mensaje,
+    IconData icono, {
+    bool error = false,
+  }) {
+    final colores = Theme.of(context).colorScheme;
+    return Card(
+      color: error ? colores.errorContainer : colores.secondaryContainer,
+      child: ListTile(
+        leading: Icon(
+          icono,
+          color: error
+              ? colores.onErrorContainer
+              : colores.onSecondaryContainer,
+        ),
+        title: Text(mensaje),
+      ),
+    );
+  }
+
+  Widget _construirResultados(
+    BuildContext context,
+    ResultadoReconocimiento reconocimiento,
+  ) {
+    final resultado = reconocimiento.resultado;
+    final colores = Theme.of(context).colorScheme;
+    final hayCoincidencias = reconocimiento.coincidencias.isNotEmpty;
+    final hayAlternativas = reconocimiento.alternativas.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Card(
+          color: colores.surfaceContainerLow,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  switch (resultado.status) {
+                    ScanStatus.match => 'Revisa las coincidencias',
+                    ScanStatus.ambiguous => 'Elige la coincidencia correcta',
+                    ScanStatus.notFound => 'No se encontró una coincidencia',
+                  },
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                if (resultado.detectedDescription.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    resultado.detectedDescription,
+                    style: TextStyle(color: colores.onSurfaceVariant),
+                  ),
+                ],
+                if (resultado.status != ScanStatus.notFound) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Confianza estimada: ${(resultado.confidence * 100).round()}%',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colores.onSurfaceVariant),
+                  ),
+                ],
+                if (reconocimiento.objetosDetectados > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'ML Kit detectó ${reconocimiento.objetosDetectados} objeto(s).',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colores.onSurfaceVariant),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (hayCoincidencias) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Coincidencias seguras',
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          ..._agruparProductos(reconocimiento.coincidencias).entries.map(
+            (entrada) => _tarjetaSeleccionada(
+              context,
+              entrada.value.$1,
+              entrada.value.$2,
+            ),
+          ),
+        ],
+        if (hayAlternativas) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Alternativas ambiguas · elige una opción',
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          ...reconocimiento.alternativas.map(
+            (producto) => Card(
+              color: colores.surfaceContainerLow,
+              child: ListTile(
+                leading: Icon(Icons.help_outline, color: colores.primary),
+                title: Text(producto.nombreCompleto),
+                subtitle: Text(
+                  '${producto.categoria} · ${producto.precioFormateado}',
+                ),
+                trailing: Icon(
+                  _alternativaElegidaId == producto.id
+                      ? Icons.check_circle
+                      : Icons.radio_button_unchecked,
+                  color: _alternativaElegidaId == producto.id
+                      ? colores.primary
+                      : colores.onSurfaceVariant,
+                ),
+                onTap: () => _elegirAlternativa(producto),
+              ),
+            ),
+          ),
+        ],
+        if (!hayCoincidencias && !hayAlternativas)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Puedes buscarlo manualmente en el catálogo.',
+              style: TextStyle(color: colores.onSurfaceVariant),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Map<String, (Producto, int)> _agruparProductos(List<Producto> productos) {
+    final agrupados = <String, (Producto, int)>{};
+    for (final producto in productos) {
+      final actual = agrupados[producto.id];
+      agrupados[producto.id] = (producto, (actual?.$2 ?? 0) + 1);
+    }
+    return agrupados;
+  }
+
+  Widget _tarjetaSeleccionada(
+    BuildContext context,
+    Producto producto,
+    int cantidadDetectada,
+  ) {
+    final colores = Theme.of(context).colorScheme;
+    final cantidad = _seleccionados[producto.id] ?? 0;
+    return Card(
+      color: colores.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+        child: Row(
+          children: [
+            Checkbox(
+              value: cantidad > 0,
+              onChanged: (seleccionado) {
+                setState(() {
+                  if (seleccionado == true) {
+                    _seleccionados[producto.id] = cantidadDetectada;
+                    _productosSeleccionados[producto.id] = producto;
+                  } else {
+                    _seleccionados.remove(producto.id);
+                  }
+                });
+              },
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    producto.nombreCompleto,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    '${producto.precioFormateado} · ${cantidadDetectada > 1 ? 'Detectados: $cantidadDetectada' : producto.categoria}',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colores.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Corregir producto',
+              onPressed: () => _corregirProducto(producto.id),
+              icon: Icon(Icons.edit_outlined, color: colores.primary),
+            ),
+            if (cantidad > 0) ...[
+              IconButton(
+                tooltip: 'Quitar una unidad',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _cambiarCantidad(producto.id, -1),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+              Text('$cantidad'),
+              IconButton(
+                tooltip: 'Agregar una unidad',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _cambiarCantidad(producto.id, 1),
+                icon: Icon(Icons.add_circle_outline, color: colores.primary),
+              ),
+            ],
           ],
         ),
       ),
