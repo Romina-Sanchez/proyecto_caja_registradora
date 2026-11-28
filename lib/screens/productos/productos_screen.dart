@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../models/producto.dart';
 import '../../services/catalogo_service.dart';
 import '../../widgets/producto_imagen.dart';
+import '../inventario/inventario_screen.dart';
+import '../ventas/resumen_ventas_screen.dart';
 import 'producto_form_screen.dart';
 
 class ProductosScreen extends StatefulWidget {
@@ -265,6 +267,33 @@ class _ProductosScreenState extends State<ProductosScreen> {
             style: tema.textTheme.bodySmall?.copyWith(
               color: tema.colorScheme.onSurfaceVariant,
             ),
+          ),
+
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const InventarioScreen()),
+                  ),
+                  icon: const Icon(Icons.inventory_2_outlined),
+                  label: const Text('Inventario'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ResumenVentasScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.analytics_outlined),
+                  label: const Text('Resumen de ventas'),
+                ),
+              ),
+            ],
           ),
 
           const SizedBox(height: 16),

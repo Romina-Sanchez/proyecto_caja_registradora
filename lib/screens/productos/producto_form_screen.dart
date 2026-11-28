@@ -23,6 +23,7 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
   late final TextEditingController _precioController;
   late final TextEditingController _codigoController;
   late final TextEditingController _imagenController;
+  late final TextEditingController _stockMinimoController;
 
   final List<String> _categorias = [
     'Bebidas',
@@ -57,6 +58,9 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
     );
     _codigoController = TextEditingController(text: p?.codigoBarras ?? '');
     _imagenController = TextEditingController(text: p?.imagenPath ?? '');
+    _stockMinimoController = TextEditingController(
+      text: '${p?.stockMinimo ?? 0}',
+    );
 
     _categoria = p?.categoria ?? 'Abarrotes';
 
@@ -73,6 +77,7 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
     _precioController.dispose();
     _codigoController.dispose();
     _imagenController.dispose();
+    _stockMinimoController.dispose();
     super.dispose();
   }
 
@@ -101,6 +106,8 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
             ? null
             : _imagenController.text.trim(),
         activo: widget.producto?.activo ?? true,
+        stockActual: widget.producto?.stockActual ?? 0,
+        stockMinimo: int.tryParse(_stockMinimoController.text) ?? 0,
       );
 
       if (_editando) {
@@ -274,6 +281,31 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
                   border: OutlineInputBorder(),
                 ),
                 keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 16),
+              InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: 'Stock actual',
+                  prefixIcon: Icon(Icons.inventory_2_outlined),
+                  border: OutlineInputBorder(),
+                  helperText: 'El stock se cambia registrando movimientos en Inventario.',
+                ),
+                child: Text('${widget.producto?.stockActual ?? 0} unidades'),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _stockMinimoController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Stock mínimo',
+                  prefixIcon: Icon(Icons.warning_amber_outlined),
+                  border: OutlineInputBorder(),
+                  helperText: 'Usado para señalar pocas existencias.',
+                ),
+                validator: (value) => int.tryParse(value ?? '') == null
+                    ? 'Ingresa un número entero igual o mayor que cero.'
+                    : null,
               ),
               const SizedBox(height: 28),
               FilledButton.icon(

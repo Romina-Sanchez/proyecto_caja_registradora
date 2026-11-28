@@ -16,6 +16,7 @@ class _ComprobanteScreenState extends State<ComprobanteScreen> {
   final _service = VentasService();
   late Venta _venta = widget.venta;
   bool _cargando = false;
+  String? _errorCarga;
 
   @override
   void initState() {
@@ -34,6 +35,12 @@ class _ComprobanteScreenState extends State<ComprobanteScreen> {
     try {
       final venta = await _service.obtenerVenta(widget.venta.id);
       if (mounted && venta != null) setState(() => _venta = venta);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorCarga = 'No se pudo cargar el detalle de la venta.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _cargando = false);
     }
@@ -103,6 +110,21 @@ class _ComprobanteScreenState extends State<ComprobanteScreen> {
           : ListView(
               padding: const EdgeInsets.all(20),
               children: [
+                if (_errorCarga != null)
+                  Card(
+                    color: colors.errorContainer,
+                    child: ListTile(
+                      title: Text(
+                        _errorCarga!,
+                        style: TextStyle(color: colors.onErrorContainer),
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Reintentar',
+                        onPressed: _cargarDetalle,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ),
+                  ),
                 Card(
                   color: colors.surfaceContainerLow,
                   child: Padding(

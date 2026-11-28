@@ -99,6 +99,16 @@ class PantallaCobro extends StatelessWidget {
                                                 fontSize: 13,
                                               ),
                                             ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'Existencias: ${producto.stockActual}',
+                                              style: TextStyle(
+                                                color: producto.agotado
+                                                    ? colores.error
+                                                    : colores.onSurfaceVariant,
+                                                fontSize: 12,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -140,11 +150,10 @@ class PantallaCobro extends StatelessWidget {
                                         ),
                                       ),
                                       IconButton(
-                                        onPressed: () {
-                                          carritoService.aumentarCantidad(
-                                            producto.id,
-                                          );
-                                        },
+                                        onPressed: () => _aumentarCantidad(
+                                          context,
+                                          producto.id,
+                                        ),
                                         icon: Icon(
                                           Icons.add_circle_outline,
                                           color: colores.primary,
@@ -266,5 +275,24 @@ class PantallaCobro extends StatelessWidget {
     await Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (_) => ComprobanteScreen(venta: venta)));
+  }
+
+  Future<void> _aumentarCantidad(
+    BuildContext context,
+    String productoId,
+  ) async {
+    try {
+      final error = await carritoService.aumentarCantidad(productoId);
+      if (error != null && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error)));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo validar el stock.')),
+        );
+      }
+    }
   }
 }
