@@ -1,6 +1,6 @@
 # Catálogo de demostración
 
-La base nueva contiene 120 productos de referencia: 50 productos que ya estaban en el proyecto y 70 productos añadidos (IDs `PROD051` a `PROD120`). En una base existente, la migración v3 inserta los productos que faltan y conserva los registros personalizados y los datos editados. La cantidad final puede ser mayor cuando ya existen productos propios.
+Una instalación nueva recibe 70 productos de demostración con IDs estables seleccionados del catálogo de 120. SQLite v4 reduce instalaciones existentes sin recrear la base: elimina solo las semillas descartadas que conservan todos sus valores originales. Las filas editadas se conservan como personalizadas y llevan `es_demo = 0`; los productos iniciales seleccionados se identifican con `es_demo = 1`. Las filas creadas manualmente conservan el valor predeterminado `es_demo = 0`.
 
 Los precios iniciales son valores de demostración, no precios oficiales ni garantizados. Se pueden modificar desde el formulario de producto.
 

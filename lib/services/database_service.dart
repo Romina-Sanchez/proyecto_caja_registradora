@@ -4,6 +4,79 @@ import 'package:sqflite/sqflite.dart';
 import '../models/producto.dart';
 
 class DatabaseService {
+  static const Set<String> productosDemo70Ids = {
+    'PROD006',
+    'PROD009',
+    'PROD011',
+    'PROD014',
+    'PROD015',
+    'PROD016',
+    'PROD017',
+    'PROD018',
+    'PROD021',
+    'PROD022',
+    'PROD023',
+    'PROD025',
+    'PROD026',
+    'PROD027',
+    'PROD028',
+    'PROD029',
+    'PROD030',
+    'PROD031',
+    'PROD032',
+    'PROD033',
+    'PROD034',
+    'PROD035',
+    'PROD037',
+    'PROD038',
+    'PROD039',
+    'PROD040',
+    'PROD041',
+    'PROD043',
+    'PROD044',
+    'PROD045',
+    'PROD046',
+    'PROD047',
+    'PROD049',
+    'PROD051',
+    'PROD052',
+    'PROD053',
+    'PROD054',
+    'PROD055',
+    'PROD059',
+    'PROD064',
+    'PROD065',
+    'PROD066',
+    'PROD068',
+    'PROD070',
+    'PROD071',
+    'PROD073',
+    'PROD075',
+    'PROD076',
+    'PROD077',
+    'PROD078',
+    'PROD080',
+    'PROD085',
+    'PROD086',
+    'PROD088',
+    'PROD089',
+    'PROD092',
+    'PROD094',
+    'PROD096',
+    'PROD098',
+    'PROD100',
+    'PROD102',
+    'PROD103',
+    'PROD104',
+    'PROD106',
+    'PROD109',
+    'PROD110',
+    'PROD112',
+    'PROD113',
+    'PROD114',
+    'PROD118',
+  };
+
   DatabaseService._();
 
   static final DatabaseService instance = DatabaseService._();
@@ -22,7 +95,7 @@ class DatabaseService {
 
     return openDatabase(
       ruta,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE productos (
@@ -34,7 +107,8 @@ class DatabaseService {
             marca TEXT NOT NULL DEFAULT '',
             presentacion TEXT NOT NULL DEFAULT '',
             imagen_path TEXT,
-            activo INTEGER NOT NULL DEFAULT 1
+            activo INTEGER NOT NULL DEFAULT 1,
+            es_demo INTEGER NOT NULL DEFAULT 0
           )
         ''');
 
@@ -53,19 +127,24 @@ class DatabaseService {
           await db.execute(
             'ALTER TABLE productos ADD COLUMN activo INTEGER NOT NULL DEFAULT 1',
           );
-
-          // Los productos anteriores se conservan.
-          await _insertarProductosIniciales(db);
         }
         if (oldVersion < 3) {
           await _normalizarCategorias(db);
-          await _insertarProductosIniciales(db);
+        }
+        if (oldVersion < 4) {
+          await db.execute(
+            'ALTER TABLE productos ADD COLUMN es_demo INTEGER NOT NULL DEFAULT 0',
+          );
+          await _insertarProductosIniciales(db, reducirA70: true);
         }
       },
     );
   }
 
-  Future<void> _insertarProductosIniciales(DatabaseExecutor db) async {
+  Future<void> _insertarProductosIniciales(
+    DatabaseExecutor db, {
+    bool reducirA70 = false,
+  }) async {
     const productosBase = <Producto>[
       Producto(
         id: 'PROD001',
@@ -1037,6 +1116,11 @@ class DatabaseService {
         precioCentimos: 500,
       ),
     ];
+    final productosCatalogo = [...productosBase, ...productosAdicionales];
+    final idsDemostracion = reducirA70
+        ? await _retirarSemillasNoSeleccionadas(db, productosCatalogo)
+        : productosDemo70Ids;
+
     final filas = await db.query(
       'productos',
       columns: ['id', 'nombre', 'marca', 'presentacion'],
@@ -1054,16 +1138,18 @@ class DatabaseService {
         )
         .toSet();
     final batch = db.batch();
-    for (final producto in [...productosBase, ...productosAdicionales]) {
+    for (final producto in productosCatalogo) {
+      if (!idsDemostracion.contains(producto.id)) continue;
       final clave = identidad(
         producto.nombre,
         producto.marca,
         producto.presentacion,
       );
       if (!ids.contains(producto.id) && !identidades.contains(clave)) {
+        final datos = producto.toMap()..['es_demo'] = 1;
         batch.insert(
           'productos',
-          producto.toMap(),
+          datos,
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
         ids.add(producto.id);
@@ -1071,6 +1157,83 @@ class DatabaseService {
       }
     }
     await batch.commit(noResult: true);
+  }
+
+  Future<Set<String>> _retirarSemillasNoSeleccionadas(
+    DatabaseExecutor db,
+    List<Producto> productosCatalogo,
+  ) async {
+    final semillas = {
+      for (final producto in productosCatalogo) producto.id: producto,
+    };
+    final idsIniciales = semillas.keys.toList(growable: false);
+    final filas = await db.query(
+      'productos',
+      where: 'id IN (${List.filled(idsIniciales.length, '?').join(',')})',
+      whereArgs: idsIniciales,
+    );
+    final idsDemostracion = Set<String>.of(productosDemo70Ids);
+    filas.sort((a, b) {
+      final aSeleccionado = productosDemo70Ids.contains(a['id']);
+      final bSeleccionado = productosDemo70Ids.contains(b['id']);
+      return aSeleccionado == bSeleccionado
+          ? (a['id'] as String).compareTo(b['id'] as String)
+          : (aSeleccionado ? -1 : 1);
+    });
+    final batch = db.batch();
+
+    for (final fila in filas) {
+      final id = fila['id'] as String;
+      final datosSemilla = semillas[id]!.toMap();
+      const camposProtegidos = [
+        'nombre',
+        'precio_centimos',
+        'categoria',
+        'codigo_barras',
+        'marca',
+        'presentacion',
+        'imagen_path',
+        'activo',
+      ];
+      final sinCambios = camposProtegidos.every(
+        (campo) => fila[campo] == datosSemilla[campo],
+      );
+      if (productosDemo70Ids.contains(id)) {
+        if (!sinCambios || (fila['activo'] as int? ?? 1) == 0) {
+          // Se conserva la personalización o desactivación del usuario y se
+          // usa otra semilla intacta cuando está disponible.
+          idsDemostracion.remove(id);
+          batch.update('productos', {'es_demo': 0},
+              where: 'id = ?', whereArgs: [id]);
+        } else {
+          batch.update('productos', {'es_demo': 1},
+              where: 'id = ?', whereArgs: [id]);
+        }
+        continue;
+      }
+
+      // Solo se retiran las filas de demostración intactas. Si alguien editó
+      // precio, imagen, código, estado u otro dato, la fila se conserva.
+      if (sinCambios && idsDemostracion.length < productosDemo70Ids.length) {
+        idsDemostracion.add(id);
+        batch.update('productos', {'es_demo': 1},
+            where: 'id = ?', whereArgs: [id]);
+      } else if (sinCambios) {
+        batch.delete('productos', where: 'id = ?', whereArgs: [id]);
+      } else {
+        // Una semilla editada deja de contar como demostración, pero conserva
+        // su fila, identificador, precio, código, imagen y estado.
+        batch.update(
+          'productos',
+          {'es_demo': 0},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+    }
+
+    await batch.commit(noResult: true);
+    return idsDemostracion;
   }
 
   Future<void> _normalizarCategorias(DatabaseExecutor db) async {
