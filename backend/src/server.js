@@ -1,0 +1,37 @@
+require('dotenv').config();
+const path = require('node:path');
+const fs = require('node:fs');
+const { createApp } = require('./app');
+
+let verifyToken;
+try {
+  const hasServiceAccountFile = process.env.GOOGLE_APPLICATION_CREDENTIALS &&
+    fs.existsSync(process.env.GOOGLE_APPLICATION_CREDENTIALS);
+  const hasManagedCredentials = Boolean(process.env.K_SERVICE && process.env.GOOGLE_CLOUD_PROJECT);
+  if (!process.env.GOOGLE_CLOUD_PROJECT || (!hasServiceAccountFile && !hasManagedCredentials)) {
+    throw new Error('Faltan GOOGLE_CLOUD_PROJECT o credenciales Admin válidas.');
+  }
+  const { initializeApp, cert, getApps } = require('firebase-admin/app');
+  const { getAuth } = require('firebase-admin/auth');
+  if (getApps().length === 0) {
+    const serviceAccount = JSON.parse(
+      fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'),
+    );
+    initializeApp({
+      credential: cert(serviceAccount),
+      projectId: process.env.GOOGLE_CLOUD_PROJECT,
+    });
+  }
+  verifyToken = (token) => getAuth().verifyIdToken(token, true);
+} catch (error) {
+  console.error('Firebase Admin no está listo. Los cobros quedarán temporalmente deshabilitados. Configura GOOGLE_APPLICATION_CREDENTIALS y GOOGLE_CLOUD_PROJECT.', error.message);
+}
+
+const approvalRate = Number(process.env.SIMULATION_APPROVAL_RATE ?? 0.85);
+if (!Number.isFinite(approvalRate) || approvalRate < 0 || approvalRate > 1) {
+  throw new Error('SIMULATION_APPROVAL_RATE debe estar entre 0 y 1.');
+}
+const idempotencyFile = path.resolve(process.env.IDEMPOTENCY_STORE || './data/idempotency.json');
+const app = createApp({ verifyToken, authRequired: true, approvalRate, idempotencyFile });
+const port = Number(process.env.PORT || 3000);
+app.listen(port, '0.0.0.0', () => console.log(`API simulada lista en el puerto ${port}`));
