@@ -81,6 +81,18 @@ class CatalogoService {
     return Producto.fromMap(registros.first);
   }
 
+  static Future<Producto?> obtenerActivoPorId(String id) async {
+    final db = await DatabaseService.instance.database;
+    final registros = await db.query(
+      'productos',
+      where: 'id = ? AND activo = 1',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (registros.isEmpty) return null;
+    return Producto.fromMap(registros.single);
+  }
+
   static Future<Producto?> obtenerPorCodigoBarras(String codigo) async {
     final db = await DatabaseService.instance.database;
 
@@ -97,20 +109,22 @@ class CatalogoService {
 
   static Future<void> insertarProducto(Producto producto) async {
     final db = await DatabaseService.instance.database;
+    final datos = producto.toMap()..['stock_actual'] = 0;
 
     await db.insert(
       'productos',
-      producto.toMap(),
+      datos,
       conflictAlgorithm: ConflictAlgorithm.abort,
     );
   }
 
   static Future<void> actualizarProducto(Producto producto) async {
     final db = await DatabaseService.instance.database;
+    final datos = producto.toMap()..remove('stock_actual');
 
     final filas = await db.update(
       'productos',
-      producto.toMap(),
+      datos,
       where: 'id = ?',
       whereArgs: [producto.id],
     );

@@ -342,6 +342,43 @@ class VentasService {
           detalles: detalles.map(DetalleVenta.fromMap).toList(),
         );
       }
+      final cantidadesPorProducto = <String, int>{};
+      for (final item in items) {
+        cantidadesPorProducto.update(
+          item.producto.id,
+          (cantidad) => cantidad + item.cantidad,
+          ifAbsent: () => item.cantidad,
+        );
+      }
+      final stockAntes = <String, int>{};
+      final faltantes = <String>[];
+      for (final entrada in cantidadesPorProducto.entries) {
+        final filasProducto = await txn.query(
+          'productos',
+          columns: ['nombre', 'stock_actual', 'activo'],
+          where: 'id = ?',
+          whereArgs: [entrada.key],
+          limit: 1,
+        );
+        if (filasProducto.isEmpty ||
+            (filasProducto.single['activo'] as num).toInt() != 1) {
+          faltantes.add('Producto ${entrada.key} ya no está activo');
+          continue;
+        }
+        final row = filasProducto.single;
+        final disponibles = (row['stock_actual'] as num).toInt();
+        stockAntes[entrada.key] = disponibles;
+        if (disponibles < entrada.value) {
+          faltantes.add(
+            '${row['nombre']}: disponibles $disponibles, solicitadas ${entrada.value}',
+          );
+        }
+      }
+      if (faltantes.isNotEmpty) {
+        throw VentasException(
+          'Stock insuficiente para completar la venta. ${faltantes.join('; ')}. Corrige el carrito o registra una entrada de mercadería.',
+        );
+      }
       final detalles = items
           .map(
             (item) => DetalleVenta(
@@ -349,6 +386,7 @@ class VentasService {
               nombre: item.producto.nombre,
               marca: item.producto.marca,
               presentacion: item.producto.presentacion,
+              categoria: item.producto.categoria,
               cantidad: item.cantidad,
               precioUnitarioCentimos: item.producto.precioCentimos,
               subtotalCentimos: item.subtotalCentimos,
@@ -402,6 +440,33 @@ class VentasService {
         'estado': pago.estado,
         'fecha': pago.fecha.toIso8601String(),
       });
+      for (final entrada in cantidadesPorProducto.entries) {
+        final anterior = stockAntes[entrada.key]!;
+        final resultante = anterior - entrada.value;
+        final actualizados = await txn.rawUpdate(
+          '''UPDATE productos
+             SET stock_actual = stock_actual - ?
+             WHERE id = ? AND activo = 1 AND stock_actual >= ?''',
+          [entrada.value, entrada.key, entrada.value],
+        );
+        if (actualizados != 1) {
+          throw const VentasException(
+            'El stock cambió durante la operación; vuelve a revisar el carrito.',
+          );
+        }
+        await txn.insert('movimientos_inventario', {
+          'producto_id': entrada.key,
+          'tipo': 'salida_venta',
+          'cantidad': entrada.value,
+          'stock_anterior': anterior,
+          'stock_resultante': resultante,
+          'fecha': pago.fecha.toIso8601String(),
+          'usuario_uid': usuario.uid,
+          'usuario_nombre': usuario.nombre,
+          'motivo': 'Venta ${pago.operacionId}',
+          'es_demo': 0,
+        });
+      }
       return venta;
     });
   }
