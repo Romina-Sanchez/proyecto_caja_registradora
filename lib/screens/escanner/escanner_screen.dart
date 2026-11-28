@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_mlkit_commons/google_mlkit_commons.dart';
 import 'package:http/http.dart' as http;
 
 import '../../models/producto.dart';
 import '../../models/scan_result.dart';
 import '../../services/camera_service.dart';
+import '../../services/codigo_barras_service.dart';
 import '../../services/carrito_service.dart';
 import '../../services/catalogo_service.dart';
 import '../../services/reconocimiento_service.dart';
@@ -25,6 +27,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     with WidgetsBindingObserver {
   CameraController? _camera;
   final ReconocimientoService _reconocimiento = ReconocimientoService();
+  final CodigoBarrasService _codigoBarras = CodigoBarrasService();
   final Map<String, int> _seleccionados = {};
   final Map<String, Producto> _productosSeleccionados = {};
   String? _errorCamara;
@@ -35,6 +38,13 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
   bool _iniciandoCamara = false;
   bool _capturando = false;
   bool _analizando = false;
+  bool _modoCodigoBarras = false;
+  bool _procesandoCodigo = false;
+  bool _codigoNoEncontrado = false;
+  bool _formatoCodigoNoCompatible = false;
+  String? _codigoEscaneado;
+  String? _errorCodigo;
+  Producto? _productoCodigoEncontrado;
 
   @override
   void initState() {
@@ -69,6 +79,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         return;
       }
       setState(() => _camera = camara);
+      if (_modoCodigoBarras) await _iniciarStreamCodigo(camara);
     } on CameraException catch (error) {
       if (mounted) {
         setState(() => _errorCamara = CameraService.mensajeError(error));
@@ -84,9 +95,179 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     }
   }
 
+  Future<void> _cambiarModoEscaneo(bool usarCodigoBarras) async {
+    if (_seleccionados.isNotEmpty || _analizando || _capturando) return;
+    final camara = _camera;
+    if (_modoCodigoBarras && camara != null) {
+      await _detenerStreamCodigo(camara);
+    }
+    if (!mounted) return;
+    setState(() {
+      _modoCodigoBarras = usarCodigoBarras;
+      _fotoCapturada = null;
+      _resultado = null;
+      _codigoEscaneado = null;
+      _productoCodigoEncontrado = null;
+      _codigoNoEncontrado = false;
+      _errorCodigo = null;
+      _formatoCodigoNoCompatible = false;
+      _errorReconocimiento = null;
+    });
+    if (usarCodigoBarras && camara != null) {
+      await _iniciarStreamCodigo(camara);
+    }
+  }
+
+  Future<void> _iniciarStreamCodigo(CameraController camara) async {
+    if (!mounted ||
+        !camara.value.isInitialized ||
+        camara.value.isStreamingImages) {
+      return;
+    }
+    try {
+      await camara.startImageStream(_procesarFrameCodigo);
+    } on CameraException catch (error) {
+      if (mounted) {
+        setState(() => _errorCodigo = CameraService.mensajeError(error));
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorCodigo = 'No se pudo iniciar la lectura de códigos.',
+        );
+      }
+    }
+  }
+
+  Future<void> _detenerStreamCodigo(CameraController camara) async {
+    if (!camara.value.isStreamingImages) return;
+    try {
+      await camara.stopImageStream();
+    } on CameraException {
+      // La cámara puede haberse detenido al cambiar el ciclo de vida.
+    }
+  }
+
+  void _procesarFrameCodigo(CameraImage imagen) {
+    final camara = _camera;
+    if (!_modoCodigoBarras ||
+        _procesandoCodigo ||
+        _productoCodigoEncontrado != null ||
+        _codigoNoEncontrado ||
+        _errorCodigo != null ||
+        camara == null) {
+      return;
+    }
+    final inputImage = CodigoBarrasService.convertirImagen(
+      imagen,
+      camara.description,
+      camara.value.deviceOrientation,
+    );
+    if (inputImage == null) {
+      if (!_formatoCodigoNoCompatible) {
+        _formatoCodigoNoCompatible = true;
+        setState(() {
+          _errorCodigo = 'El formato de imagen de esta cámara no es compatible. Puedes buscar el producto manualmente.';
+        });
+        unawaited(_detenerStreamCodigo(camara));
+      }
+      return;
+    }
+    _procesandoCodigo = true;
+    unawaited(_analizarFrameCodigo(inputImage, camara));
+  }
+
+  Future<void> _analizarFrameCodigo(
+    InputImage inputImage,
+    CameraController camara,
+  ) async {
+    try {
+      final valores = await _codigoBarras.detectar(inputImage);
+      if (!mounted || valores.isEmpty) return;
+      String? codigo;
+      for (final valor in valores) {
+        codigo = CodigoBarrasService.validarCodigo(valor);
+        if (codigo != null) break;
+      }
+      await _detenerStreamCodigo(camara);
+      if (!mounted) return;
+      if (codigo == null) {
+        setState(() {
+          _errorCodigo =
+              'Código vacío o inválido. Intenta con un código comercial.';
+        });
+        return;
+      }
+      setState(() {
+        _codigoEscaneado = codigo;
+        _errorCodigo = null;
+      });
+      final producto = await CatalogoService.obtenerPorCodigoBarras(codigo);
+      if (!mounted) return;
+      setState(() {
+        _productoCodigoEncontrado = producto;
+        _codigoNoEncontrado = producto == null;
+      });
+    } catch (_) {
+      if (mounted) {
+        await _detenerStreamCodigo(camara);
+        setState(() => _errorCodigo = 'No se pudo leer o buscar el código.');
+      }
+    } finally {
+      _procesandoCodigo = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _reiniciarLecturaCodigo() async {
+    setState(() {
+      _codigoEscaneado = null;
+      _productoCodigoEncontrado = null;
+      _codigoNoEncontrado = false;
+      _errorCodigo = null;
+      _formatoCodigoNoCompatible = false;
+    });
+    final camara = _camera;
+    if (camara != null && _modoCodigoBarras) {
+      await _iniciarStreamCodigo(camara);
+    }
+  }
+
+  Future<void> _confirmarProductoCodigo() async {
+    final candidato = _productoCodigoEncontrado;
+    if (candidato == null) return;
+    try {
+      final producto = await CatalogoService.obtenerPorId(candidato.id);
+      if (!mounted) return;
+      if (producto == null || !producto.activo) {
+        setState(() {
+          _productoCodigoEncontrado = null;
+          _codigoNoEncontrado = true;
+        });
+        return;
+      }
+      carritoService.agregarProducto(producto);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Producto agregado al carrito.')),
+      );
+      await _reiniciarLecturaCodigo();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorCodigo = 'No se pudo comprobar el producto en SQLite.',
+        );
+      }
+    }
+  }
+
   Future<void> _capturarProducto() async {
     final camara = _camera;
-    if (camara == null || !camara.value.isInitialized || _capturando) return;
+    if (_modoCodigoBarras ||
+        camara == null ||
+        !camara.value.isInitialized ||
+        _capturando) {
+      return;
+    }
 
     setState(() {
       _capturando = true;
@@ -97,6 +278,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _productosSeleccionados.clear();
     });
     try {
+      await _detenerStreamCodigo(camara);
       await CameraService.prepararCaptura(camara);
       if (!mounted) return;
       final foto = await camara.takePicture();
@@ -268,7 +450,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     });
   }
 
-  Future<void> _buscarManualmente() async {
+  Future<void> _buscarManualmente({bool paraCodigoBarras = false}) async {
     final controller = TextEditingController();
     final producto = await showModalBottomSheet<Producto>(
       context: context,
@@ -345,7 +527,15 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     );
     controller.dispose();
     if (producto == null || !mounted) return;
-    _sumarSeleccion(producto);
+    if (paraCodigoBarras) {
+      setState(() {
+        _productoCodigoEncontrado = producto;
+        _codigoNoEncontrado = false;
+        _errorCodigo = null;
+      });
+    } else {
+      _sumarSeleccion(producto);
+    }
   }
 
   void _sumarSeleccion(Producto producto) {
@@ -434,7 +624,16 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _errorReconocimiento = null;
       _seleccionados.clear();
       _productosSeleccionados.clear();
+      _codigoEscaneado = null;
+      _productoCodigoEncontrado = null;
+      _codigoNoEncontrado = false;
+      _errorCodigo = null;
+      _formatoCodigoNoCompatible = false;
     });
+    final camara = _camera;
+    if (_modoCodigoBarras && camara != null) {
+      unawaited(_iniciarStreamCodigo(camara));
+    }
   }
 
   @override
@@ -443,6 +642,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     final camara = _camera;
     if (camara != null) unawaited(camara.dispose());
     unawaited(_reconocimiento.dispose());
+    unawaited(_codigoBarras.dispose());
     super.dispose();
   }
 
@@ -477,6 +677,27 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(
+                        value: false,
+                        icon: Icon(Icons.photo_camera_outlined),
+                        label: Text('Foto Gemini'),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.qr_code_scanner),
+                        label: Text('Código de barras'),
+                      ),
+                    ],
+                    selected: {_modoCodigoBarras},
+                    onSelectionChanged:
+                        _seleccionados.isEmpty && !_analizando && !_capturando
+                        ? (seleccion) =>
+                              unawaited(_cambiarModoEscaneo(seleccion.first))
+                        : null,
+                  ),
                 ],
               ),
             ),
@@ -489,6 +710,10 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                         _analizando ||
                         _errorCamara != null ||
                         _errorReconocimiento != null ||
+                        _errorCodigo != null ||
+                        _codigoNoEncontrado ||
+                        _productoCodigoEncontrado != null ||
+                        _procesandoCodigo ||
                         _resultado != null ||
                         _seleccionados.isNotEmpty;
                     final flexVisor = constraints.maxHeight < 520 ? 4 : 6;
@@ -506,7 +731,11 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                             child: ListView(
                               padding: const EdgeInsets.only(bottom: 8),
                               children: [
-                                if (_analizando) ...[
+                                if (_modoCodigoBarras) ...[
+                                  if (_procesandoCodigo)
+                                    const LinearProgressIndicator(),
+                                  _construirResultadoCodigo(context),
+                                ] else if (_analizando) ...[
                                   const LinearProgressIndicator(),
                                   const SizedBox(height: 8),
                                   const Text(
@@ -581,9 +810,15 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: _analizando ? null : _buscarManualmente,
+                      onPressed: _analizando
+                          ? null
+                          : _modoCodigoBarras
+                          ? () => _buscarManualmente(paraCodigoBarras: true)
+                          : _buscarManualmente,
                       icon: const Icon(Icons.search),
-                      label: const Text('Buscar'),
+                      label: Text(
+                        _modoCodigoBarras ? 'Buscar en catálogo' : 'Buscar',
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -591,13 +826,25 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                     child: FilledButton.icon(
                       onPressed: _analizando || _capturando || _iniciandoCamara
                           ? null
+                          : _modoCodigoBarras
+                          ? camara == null
+                                ? _activarCamara
+                                : _productoCodigoEncontrado != null ||
+                                      _codigoNoEncontrado ||
+                                      _errorCodigo != null
+                                ? _reiniciarLecturaCodigo
+                                : camara.value.isStreamingImages
+                                ? null
+                                : () => _iniciarStreamCodigo(camara)
                           : foto != null
                           ? _limpiarResultado
                           : camara == null
                           ? _activarCamara
                           : _capturarProducto,
                       icon: Icon(
-                        foto != null
+                        _modoCodigoBarras
+                            ? Icons.qr_code_scanner
+                            : foto != null
                             ? Icons.refresh
                             : camara == null
                             ? Icons.camera_alt_outlined
@@ -606,6 +853,16 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                       label: Text(
                         _iniciandoCamara
                             ? 'Iniciando…'
+                            : _modoCodigoBarras
+                            ? camara == null
+                                  ? 'Activar lector'
+                                  : _productoCodigoEncontrado != null ||
+                                        _codigoNoEncontrado ||
+                                        _errorCodigo != null
+                                  ? 'Leer otro código'
+                                  : camara.value.isStreamingImages
+                                  ? 'Lector activo'
+                                  : 'Reanudar lector'
                             : _capturando
                             ? 'Capturando…'
                             : foto != null
@@ -637,7 +894,9 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
             children: [
               Icon(
                 _errorCamara == null
-                    ? Icons.center_focus_strong
+                    ? _modoCodigoBarras
+                          ? Icons.qr_code_scanner
+                          : Icons.center_focus_strong
                     : Icons.no_photography_outlined,
                 size: 56,
                 color: colores.primary,
@@ -645,7 +904,9 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
               const SizedBox(height: 12),
               Text(
                 _errorCamara == null
-                    ? 'Activa la cámara para capturar un producto'
+                    ? _modoCodigoBarras
+                          ? 'Activa la cámara para leer un código de barras'
+                          : 'Activa la cámara para capturar un producto'
                     : 'Cámara no disponible',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleMedium
@@ -707,6 +968,33 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                     maxHeight: altoVista,
                     child: CameraPreview(camara),
                   ),
+                  if (_modoCodigoBarras) ...[
+                    Center(
+                      child: Container(
+                        width: ancho * 0.78,
+                        height: alto * 0.32,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 18,
+                      child: Text(
+                        'Centra el código dentro del recuadro',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: Colors.white,
+                          shadows: const [
+                            Shadow(color: Colors.black, blurRadius: 6),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -735,6 +1023,147 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         title: Text(mensaje),
       ),
     );
+  }
+
+  Widget _construirResultadoCodigo(BuildContext context) {
+    final colores = Theme.of(context).colorScheme;
+    final producto = _productoCodigoEncontrado;
+    if (producto != null) {
+      return Card(
+        color: colores.surfaceContainerLow,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  ProductoImagen(
+                    producto: producto,
+                    width: 72,
+                    height: 82,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          producto.nombreCompleto,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(producto.presentacion),
+                        Text(
+                          producto.precioFormateado,
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(color: colores.primary),
+                        ),
+                        if (_codigoEscaneado != null)
+                          Text('Código: $_codigoEscaneado'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _reiniciarLecturaCodigo,
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _confirmarProductoCodigo,
+                      icon: const Icon(Icons.add_shopping_cart),
+                      label: const Text('Confirmar y agregar'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_codigoNoEncontrado) {
+      return Card(
+        color: colores.errorContainer,
+        child: Column(
+          children: [
+            ListTile(
+              leading: Icon(Icons.search_off, color: colores.onErrorContainer),
+              title: Text(
+                'Producto no encontrado',
+                style: TextStyle(color: colores.onErrorContainer),
+              ),
+              subtitle: _codigoEscaneado == null
+                  ? null
+                  : Text('Código: $_codigoEscaneado'),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () =>
+                          _buscarManualmente(paraCodigoBarras: true),
+                      icon: const Icon(Icons.search),
+                      label: const Text('Buscar manualmente'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: _reiniciarLecturaCodigo,
+                    child: const Text('Cancelar'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_errorCodigo != null) {
+      return Card(
+        color: colores.errorContainer,
+        child: ListTile(
+          leading: Icon(Icons.error_outline, color: colores.onErrorContainer),
+          title: Text(
+            _errorCodigo!,
+            style: TextStyle(color: colores.onErrorContainer),
+          ),
+          trailing: IconButton(
+            tooltip: 'Reintentar lectura',
+            onPressed: _reiniciarLecturaCodigo,
+            icon: const Icon(Icons.refresh),
+          ),
+        ),
+      );
+    }
+
+    if (_procesandoCodigo) {
+      return const Card(
+        child: ListTile(
+          leading: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          title: Text('Buscando el código en el catálogo local…'),
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 
   Widget _construirResultados(
