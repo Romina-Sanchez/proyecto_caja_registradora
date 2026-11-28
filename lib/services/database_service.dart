@@ -1,5 +1,6 @@
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/producto.dart';
 
@@ -95,7 +96,10 @@ class DatabaseService {
 
     return openDatabase(
       ruta,
-      version: 4,
+      version: 5,
+      onConfigure: (db) async {
+        await db.execute('PRAGMA foreign_keys = ON');
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE productos (
@@ -114,6 +118,7 @@ class DatabaseService {
 
         await _normalizarCategorias(db);
         await _insertarProductosIniciales(db);
+        await crearTablasVentas(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -137,8 +142,62 @@ class DatabaseService {
           );
           await _insertarProductosIniciales(db, reducirA70: true);
         }
+        if (oldVersion < 5) {
+          await crearTablasVentas(db);
+        }
       },
     );
+  }
+
+  @visibleForTesting
+  static void usarBaseDatosDePrueba(Database? database) {
+    _database = database;
+  }
+
+  @visibleForTesting
+  static Future<void> crearTablasVentas(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE ventas (
+        id TEXT PRIMARY KEY,
+        fecha TEXT NOT NULL,
+        cajero_uid TEXT NOT NULL,
+        cajero_nombre TEXT,
+        subtotal_centimos INTEGER NOT NULL CHECK (subtotal_centimos >= 0),
+        total_centimos INTEGER NOT NULL CHECK (total_centimos >= 0),
+        estado TEXT NOT NULL CHECK (estado IN ('approved')),
+        medio_pago TEXT NOT NULL CHECK (medio_pago IN ('cash', 'card', 'qr')),
+        importe_recibido_centimos INTEGER NOT NULL CHECK (importe_recibido_centimos >= 0),
+        vuelto_centimos INTEGER NOT NULL CHECK (vuelto_centimos >= 0),
+        estado_pago TEXT NOT NULL CHECK (estado_pago IN ('approved'))
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE detalles_venta (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        venta_id TEXT NOT NULL REFERENCES ventas(id) ON DELETE CASCADE,
+        producto_id TEXT NOT NULL,
+        producto_nombre TEXT NOT NULL,
+        producto_marca TEXT NOT NULL DEFAULT '',
+        producto_presentacion TEXT NOT NULL DEFAULT '',
+        cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+        precio_unitario_centimos INTEGER NOT NULL CHECK (precio_unitario_centimos >= 0),
+        subtotal_centimos INTEGER NOT NULL CHECK (subtotal_centimos >= 0)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE pagos (
+        id TEXT PRIMARY KEY,
+        venta_id TEXT NOT NULL UNIQUE REFERENCES ventas(id) ON DELETE CASCADE,
+        operacion_id TEXT NOT NULL UNIQUE,
+        medio_pago TEXT NOT NULL CHECK (medio_pago IN ('cash', 'card', 'qr')),
+        importe_recibido_centimos INTEGER NOT NULL CHECK (importe_recibido_centimos >= 0),
+        vuelto_centimos INTEGER NOT NULL CHECK (vuelto_centimos >= 0),
+        estado TEXT NOT NULL CHECK (estado IN ('approved')),
+        fecha TEXT NOT NULL
+      )
+    ''');
+    await db.execute('CREATE INDEX idx_ventas_fecha ON ventas(fecha DESC)');
+    await db.execute('CREATE INDEX idx_ventas_estado ON ventas(estado)');
   }
 
   Future<void> _insertarProductosIniciales(
@@ -1167,11 +1226,11 @@ class DatabaseService {
       for (final producto in productosCatalogo) producto.id: producto,
     };
     final idsIniciales = semillas.keys.toList(growable: false);
-    final filas = await db.query(
+    final filas = (await db.query(
       'productos',
       where: 'id IN (${List.filled(idsIniciales.length, '?').join(',')})',
       whereArgs: idsIniciales,
-    );
+    )).toList();
     final idsDemostracion = Set<String>.of(productosDemo70Ids);
     filas.sort((a, b) {
       final aSeleccionado = productosDemo70Ids.contains(a['id']);
@@ -1203,11 +1262,19 @@ class DatabaseService {
           // Se conserva la personalización o desactivación del usuario y se
           // usa otra semilla intacta cuando está disponible.
           idsDemostracion.remove(id);
-          batch.update('productos', {'es_demo': 0},
-              where: 'id = ?', whereArgs: [id]);
+          batch.update(
+            'productos',
+            {'es_demo': 0},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
         } else {
-          batch.update('productos', {'es_demo': 1},
-              where: 'id = ?', whereArgs: [id]);
+          batch.update(
+            'productos',
+            {'es_demo': 1},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
         }
         continue;
       }
@@ -1216,8 +1283,12 @@ class DatabaseService {
       // precio, imagen, código, estado u otro dato, la fila se conserva.
       if (sinCambios && idsDemostracion.length < productosDemo70Ids.length) {
         idsDemostracion.add(id);
-        batch.update('productos', {'es_demo': 1},
-            where: 'id = ?', whereArgs: [id]);
+        batch.update(
+          'productos',
+          {'es_demo': 1},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
       } else if (sinCambios) {
         batch.delete('productos', where: 'id = ?', whereArgs: [id]);
       } else {
