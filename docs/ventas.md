@@ -1,6 +1,6 @@
 # Ventas, cobros e historial
 
-La base local sube de SQLite v4 a v5. La migración agrega `ventas`, `detalles_venta` y `pagos`; no elimina ni reconstruye el catálogo. Los cobros se escriben en una transacción local solo después de una respuesta `approved` verificada de la API. Cada detalle copia nombre, marca, presentación, cantidad y precio unitario para conservar el histórico si el catálogo cambia.
+La base local sube de SQLite v4 a v6. La migración v5→v6 agrega existencias y movimientos de inventario, manteniendo el catálogo y las ventas existentes. Los productos antiguos reciben stock explícito cero, sin movimientos inventados. Los cobros se escriben en una transacción local solo después de una respuesta `approved` verificada de la API. Cada detalle copia nombre, marca, presentación, categoría, cantidad y precio unitario para conservar el histórico si el catálogo cambia. Consulta [inventario_resumen_ventas.md](inventario_resumen_ventas.md) para las reglas de stock y el panel de ventas.
 
 ## Ejecutar la API
 
@@ -18,7 +18,7 @@ Para un teléfono físico usa la IP LAN del equipo. La compilación debug permit
 
 - `GET /api/payment-methods` devuelve efectivo, tarjeta y QR. Los métodos locales desactivados se ocultan en el cobro.
 - `POST /api/charges` exige un Firebase ID token y `Idempotency-Key`. La API calcula la suma de los renglones; en efectivo calcula el vuelto. Tarjeta y QR pueden aprobarse o rechazarse de forma simulada.
-- Al aprobar, SQLite guarda venta, detalles y pago de forma atómica. Si hay rechazo, error de red o fallo local, el carrito no se vacía. Los fallos de red o registro local reutilizan la misma clave al reintentar; una nueva tentativa tras un rechazo obtiene una clave nueva.
+- Al aprobar, SQLite valida y descuenta el stock, guarda los movimientos de venta, venta, detalles y pago de forma atómica. Si el stock es insuficiente, hay rechazo, error de red o fallo local, el carrito no se vacía ni se registra una venta local parcial. Los fallos de red o registro local reutilizan la misma clave al reintentar; una nueva tentativa tras un rechazo obtiene una clave nueva.
 - El historial y el comprobante se consultan desde SQLite, incluso sin red. El comprobante se puede compartir como texto y advierte que no es documento tributario.
 
 Esta es una simulación académica: el servidor valida los importes declarados por el cliente, pero no tiene un catálogo central de precios ni se conecta a una entidad financiera. No ingresar datos de tarjeta o credenciales financieras.

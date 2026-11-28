@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:caja_registradora/models/item_compra.dart';
 import 'package:caja_registradora/models/producto.dart';
 import 'package:caja_registradora/services/database_service.dart';
+import 'package:caja_registradora/services/resumen_ventas_service.dart';
 import 'package:caja_registradora/services/ventas_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -23,7 +24,7 @@ void main() {
     db = await databaseFactoryFfi.openDatabase(
       databasePath,
       options: OpenDatabaseOptions(
-        version: 4,
+        version: 6,
         onConfigure: (database) async {
           await database.execute('PRAGMA foreign_keys = ON');
         },
@@ -31,18 +32,40 @@ void main() {
           await database.execute('''
             CREATE TABLE productos (
               id TEXT PRIMARY KEY,
-              precio_centimos INTEGER NOT NULL
+              nombre TEXT NOT NULL DEFAULT '',
+              precio_centimos INTEGER NOT NULL,
+              categoria TEXT NOT NULL DEFAULT '',
+              codigo_barras TEXT,
+              marca TEXT NOT NULL DEFAULT '',
+              presentacion TEXT NOT NULL DEFAULT '',
+              imagen_path TEXT,
+              activo INTEGER NOT NULL DEFAULT 1,
+              es_demo INTEGER NOT NULL DEFAULT 0,
+              stock_actual INTEGER NOT NULL DEFAULT 0 CHECK (stock_actual >= 0),
+              stock_minimo INTEGER NOT NULL DEFAULT 0 CHECK (stock_minimo >= 0)
             )
           ''');
           await database.insert('productos', {
             'id': 'p1',
+            'nombre': 'Leche',
             'precio_centimos': 450,
+            'categoria': 'Lácteos',
+            'marca': 'Gloria',
+            'presentacion': '400 g',
+            'stock_actual': 10,
+          });
+          await database.insert('productos', {
+            'id': 'p2',
+            'nombre': 'Galletas',
+            'precio_centimos': 900,
+            'categoria': 'Snacks',
+            'stock_actual': 10,
           });
         },
       ),
     );
-    // Simula la migración v4 -> v5 sin recrear el catálogo.
     await DatabaseService.crearTablasVentas(db);
+    await DatabaseService.crearTablaMovimientosInventario(db);
     DatabaseService.usarBaseDatosDePrueba(db);
   });
 
@@ -100,7 +123,19 @@ void main() {
       );
       expect(result.venta!.detalles.single.precioUnitarioCentimos, 450);
       expect(result.venta!.detalles.single.subtotalCentimos, 900);
-      expect(await db.query('productos'), hasLength(1));
+      final productoTrasVenta = (await db.query(
+        'productos',
+        where: 'id = ?',
+        whereArgs: ['p1'],
+      )).single;
+      expect(productoTrasVenta['stock_actual'], 8);
+      final movimientos = await db.query(
+        'movimientos_inventario',
+        where: 'producto_id = ?',
+        whereArgs: ['p1'],
+      );
+      expect(movimientos, hasLength(1));
+      expect(movimientos.single['tipo'], 'salida_venta');
 
       // A later catalog edit cannot change the stored sale snapshot.
       await db.update(
@@ -168,6 +203,18 @@ void main() {
       expect(saleRows, hasLength(1));
       expect(detailRows, hasLength(1));
       expect(paymentRows, hasLength(1));
+      final productoTrasReintento = (await db.query(
+        'productos',
+        where: 'id = ?',
+        whereArgs: ['p2'],
+      )).single;
+      expect(productoTrasReintento['stock_actual'], 9);
+      final movimientosVenta = await db.query(
+        'movimientos_inventario',
+        where: 'producto_id = ?',
+        whereArgs: ['p2'],
+      );
+      expect(movimientosVenta, hasLength(1));
       expect(
         history.single.detalles,
         isEmpty,
@@ -181,7 +228,7 @@ void main() {
       await db.close();
       db = await databaseFactoryFfi.openDatabase(
         databasePath,
-        options: OpenDatabaseOptions(version: 4),
+        options: OpenDatabaseOptions(version: 6),
       );
       DatabaseService.usarBaseDatosDePrueba(db);
       final offlineService = VentasService(
@@ -192,6 +239,157 @@ void main() {
       expect(reloadedHistory, hasLength(1));
       expect(reloadedHistory.single.id, 'operation-2');
       offlineService.close();
+    },
+  );
+
+  test(
+    'el resumen respeta el día elegido y agrupa productos y medios',
+    () async {
+      final ahora = DateTime.now();
+      final hoy = DateTime(ahora.year, ahora.month, ahora.day);
+      final ayer = hoy.subtract(const Duration(days: 1));
+      Future<void> insertarVenta(
+        String id,
+        DateTime fecha,
+        int total,
+        String medio,
+        String producto,
+        int cantidad,
+      ) async {
+        await db.insert('ventas', {
+          'id': id,
+          'fecha': fecha.toUtc().toIso8601String(),
+          'cajero_uid': 'uid-1',
+          'cajero_nombre': 'Cajera',
+          'subtotal_centimos': total,
+          'total_centimos': total,
+          'estado': 'approved',
+          'medio_pago': medio,
+          'importe_recibido_centimos': total,
+          'vuelto_centimos': 0,
+          'estado_pago': 'approved',
+        });
+        await db.insert('detalles_venta', {
+          'venta_id': id,
+          'producto_id': producto,
+          'producto_nombre': producto == 'p1' ? 'Leche' : 'Galletas',
+          'producto_marca': '',
+          'producto_presentacion': '',
+          'producto_categoria': producto == 'p1' ? 'Lácteos' : 'Snacks',
+          'cantidad': cantidad,
+          'precio_unitario_centimos': total ~/ cantidad,
+          'subtotal_centimos': total,
+        });
+      }
+
+      await insertarVenta(
+        'sale-today-1',
+        hoy.add(const Duration(hours: 9)),
+        900,
+        'cash',
+        'p1',
+        2,
+      );
+      await insertarVenta(
+        'sale-today-2',
+        hoy.add(const Duration(hours: 12)),
+        900,
+        'card',
+        'p2',
+        1,
+      );
+      await insertarVenta(
+        'sale-yesterday',
+        ayer.add(const Duration(hours: 10)),
+        450,
+        'cash',
+        'p1',
+        1,
+      );
+
+      final summary = await ResumenVentasService().obtenerResumen(
+        desde: hoy,
+        hasta: hoy,
+      );
+      expect(summary.totalCentimos, 1800);
+      expect(summary.ventasCompletadas, 2);
+      expect(summary.unidadesVendidas, 3);
+      expect(summary.promedioCentimos, 900);
+      expect(summary.porMedioPago.map((dato) => dato.etiqueta).toSet(), {
+        'cash',
+        'card',
+      });
+      expect(summary.productosMasVendidos.first.etiqueta, 'Leche');
+      expect(summary.productosMasVendidos.first.cantidad, 2);
+      expect(
+        summary.unidadesPorCategoria.map((dato) => dato.etiqueta).toSet(),
+        {'Lácteos', 'Snacks'},
+      );
+
+      final rango = await ResumenVentasService().obtenerResumen(
+        desde: ayer,
+        hasta: hoy,
+      );
+      expect(rango.totalCentimos, 2250);
+      expect(rango.ventasCompletadas, 3);
+      expect(rango.unidadesVendidas, 4);
+    },
+  );
+
+  test(
+    'stock insuficiente revierte todo el guardado local de la venta',
+    () async {
+      final response = {
+        'ok': true,
+        'duplicate': false,
+        'data': {
+          'operationId': 'operation-insufficient',
+          'status': 'approved',
+          'method': 'cash',
+          'totalCents': 4950,
+          'amountReceivedCents': 5000,
+          'changeCents': 50,
+          'cashierUid': 'uid-1',
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'simulated': false,
+        },
+      };
+      final service = VentasService(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(response), 200),
+        ),
+        baseUrl: 'https://test.invalid',
+        cashierProvider: () async =>
+            const CajeroSesion(uid: 'uid-1', nombre: 'Cajera', token: 'token'),
+      );
+      final item = ItemCompra(
+        producto: Producto(
+          id: 'p1',
+          nombre: 'Leche',
+          categoria: 'Lácteos',
+          precioCentimos: 450,
+        ),
+        cantidad: 11,
+      );
+      await expectLater(
+        service.cobrar(
+          items: [item],
+          medioPago: 'cash',
+          importeRecibidoCentimos: 5000,
+        ),
+        throwsA(isA<VentasException>()),
+      );
+      expect(await db.query('ventas'), isEmpty);
+      expect(await db.query('detalles_venta'), isEmpty);
+      expect(await db.query('pagos'), isEmpty);
+      expect(await db.query('movimientos_inventario'), isEmpty);
+      final producto = (await db.query(
+        'productos',
+        where: 'id = ?',
+        whereArgs: ['p1'],
+      )).single;
+      expect(producto['stock_actual'], 10);
+      service.close();
     },
   );
 }

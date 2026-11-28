@@ -80,8 +80,6 @@ Map<String, Object?> _approved({int total = 900}) => {
 };
 
 void main() {
-  tearDown(() => carritoService.vaciarCarrito());
-
   test('subtotal y vuelto se calculan en céntimos', () {
     expect(
       VentasService.subtotalCentimos([_item(), _item(price: 125, quantity: 1)]),
@@ -97,19 +95,31 @@ void main() {
   test(
     'error de conexión conserva el carrito y no acepta cobro sin respuesta',
     () async {
-      carritoService.agregarProducto(_item().producto);
+      final carrito = CarritoService(
+        productoLookup: (id) async => Producto(
+          id: id,
+          nombre: 'Leche',
+          marca: 'Gloria',
+          presentacion: '400 g',
+          categoria: 'Lácteos',
+          precioCentimos: 450,
+          stockActual: 10,
+        ),
+      );
+      await carrito.agregarProducto(_item().producto);
       final service = _service(
         MockClient((_) async => http.Response('sin conexión', 503)),
       );
       await expectLater(
         service.cobrar(
-          items: carritoService.items,
+          items: carrito.items,
           medioPago: 'cash',
           importeRecibidoCentimos: 1000,
         ),
         throwsA(isA<VentasException>()),
       );
-      expect(carritoService.items, hasLength(1));
+      expect(carrito.items, hasLength(1));
+      carrito.dispose();
       service.close();
     },
   );
