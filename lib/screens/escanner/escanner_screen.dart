@@ -525,7 +525,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         ),
       ),
     );
-    controller.dispose();
+    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
     if (producto == null || !mounted) return;
     if (paraCodigoBarras) {
       setState(() {

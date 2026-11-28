@@ -171,7 +171,7 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       ),
     );
-    controller.dispose();
+    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
     if (enviado == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
