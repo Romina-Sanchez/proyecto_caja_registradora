@@ -21,18 +21,13 @@ class PantallaCobro extends StatelessWidget {
             children: [
               Text(
                 'Resumen de compra',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontSize: 26, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               Text(
                 '${carritoService.cantidadProductos} unidades en tu carrito',
-                style: TextStyle(
-                  color: colores.onSurfaceVariant,
-                  fontSize: 14,
-                ),
+                style: TextStyle(color: colores.onSurfaceVariant, fontSize: 14),
               ),
               const SizedBox(height: 20),
 
@@ -41,8 +36,7 @@ class PantallaCobro extends StatelessWidget {
                     ? _construirCarritoVacio()
                     : ListView.separated(
                         itemCount: items.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: 10),
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final item = items[index];
                           final producto = item.producto;
@@ -63,9 +57,11 @@ class PantallaCobro extends StatelessWidget {
                                         width: 48,
                                         height: 48,
                                         decoration: BoxDecoration(
-                                          color: colores.surfaceContainerHighest,
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          color:
+                                              colores.surfaceContainerHighest,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
                                         ),
                                         child: Icon(
                                           Icons.shopping_bag_outlined,
@@ -125,9 +121,7 @@ class PantallaCobro extends StatelessWidget {
                                             producto.id,
                                           );
                                         },
-                                        icon: Icon(
-                                          Icons.remove_circle_outline,
-                                        ),
+                                        icon: Icon(Icons.remove_circle_outline),
                                       ),
                                       Text(
                                         '${item.cantidad}',
@@ -224,41 +218,45 @@ class PantallaCobro extends StatelessWidget {
   }
 
   Widget _construirCarritoVacio() {
-    return Builder(builder: (context) {
-      final colores = Theme.of(context).colorScheme;
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.shopping_cart_outlined,
-              size: 76,
-              color: colores.outline,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Tu carrito está vacío',
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.bold,
+    return Builder(
+      builder: (context) {
+        final colores = Theme.of(context).colorScheme;
+        return Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.shopping_cart_outlined,
+                size: 76,
+                color: colores.outline,
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Escanea o agrega productos para comenzar.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: colores.onSurfaceVariant),
-            ),
-          ],
-        ),
-      );
-    });
+              const SizedBox(height: 16),
+              Text(
+                'Tu carrito está vacío',
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Escanea o agrega productos para comenzar.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colores.onSurfaceVariant),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _mostrarMetodosPago(BuildContext context) async {
     const opciones = {
       'efectivo': ('Efectivo', Icons.money),
       'tarjeta': ('Tarjeta', Icons.credit_card),
-      'billetera_digital': ('Billetera digital', Icons.account_balance_wallet_outlined),
+      'billetera_digital': (
+        'Billetera digital',
+        Icons.account_balance_wallet_outlined,
+      ),
     };
     final activos = ConfiguracionService.metodosPago.value.entries
         .where((entry) => entry.value)
@@ -301,7 +299,9 @@ class PantallaCobro extends StatelessWidget {
     );
     if (seleccionado == null || !context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Método seleccionado: ${opciones[seleccionado]!.$1}.')),
+      SnackBar(
+        content: Text('Método seleccionado: ${opciones[seleccionado]!.$1}.'),
+      ),
     );
   }
 }

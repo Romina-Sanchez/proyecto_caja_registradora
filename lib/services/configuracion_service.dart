@@ -8,12 +8,9 @@ class ConfiguracionService {
 
   static final ValueNotifier<double> escalaTexto = ValueNotifier(1.0);
 
-  static final ValueNotifier<Map<String, bool>> metodosPago =
-      ValueNotifier(const {
-        'efectivo': true,
-        'tarjeta': true,
-        'billetera_digital': false,
-      });
+  static final ValueNotifier<Map<String, bool>> metodosPago = ValueNotifier(
+    const {'efectivo': true, 'tarjeta': true, 'billetera_digital': false},
+  );
 
   static Future<void> inicializar() async {
     _preferencias = await SharedPreferences.getInstance();

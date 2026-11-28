@@ -27,15 +27,13 @@ class AjusteItem extends StatelessWidget {
               children: [
                 Text(
                   titulo,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
                 ),
                 Text(
                   detalle,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colores.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colores.onSurfaceVariant),
                 ),
               ],
             ),

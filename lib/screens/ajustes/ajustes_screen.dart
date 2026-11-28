@@ -194,10 +194,8 @@ class PantallaAjustes extends StatelessWidget {
                   titulo: 'Tarjeta',
                   detalle: 'Pago con tarjeta',
                   activo: metodos['tarjeta'] ?? true,
-                  onChanged: (activo) => ConfiguracionService.cambiarMetodoPago(
-                    'tarjeta',
-                    activo,
-                  ),
+                  onChanged: (activo) =>
+                      ConfiguracionService.cambiarMetodoPago('tarjeta', activo),
                 ),
                 const Divider(height: 1),
                 _MetodoPagoTile(
