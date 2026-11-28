@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/auth_service.dart';
+import '../../utils/validadores.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -11,6 +12,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _confirmacionKey = GlobalKey<FormFieldState<String>>();
 
   final _correo = TextEditingController();
   final _contrasena = TextEditingController();
@@ -71,57 +73,6 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
-  String? _validarCorreo(String? valor) {
-    if (valor == null || valor.trim().isEmpty) {
-      return 'Ingresa tu correo electrónico.';
-    }
-
-    final correo = valor.trim();
-
-    // Evitar espacios internos.
-    if (correo.contains(RegExp(r'\s'))) {
-      return 'El correo no debe contener espacios.';
-    }
-
-    // Debe existir una sola arroba.
-    if ('@'.allMatches(correo).length != 1) {
-      return 'El correo debe contener una sola arroba.';
-    }
-
-    // Validación de estructura y dominio.
-    final expresion = RegExp(
-      r'^[a-zA-Z0-9.!#$%&\x27*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+$',
-    );
-
-    if (!expresion.hasMatch(correo)) {
-      return 'Ingresa un correo válido, por ejemplo usuario@gmail.com.';
-    }
-
-    if (correo.contains('..') ||
-        correo.startsWith('.') ||
-        correo.split('@').first.endsWith('.')) {
-      return 'El formato del correo no es válido.';
-    }
-
-    return null;
-  }
-
-  String? _validarContrasena(String? valor) {
-    if (valor == null || valor.isEmpty) {
-      return 'Ingresa tu contraseña.';
-    }
-
-    if (valor.trim().isEmpty) {
-      return 'La contraseña no puede contener solo espacios.';
-    }
-
-    if (valor.length < 6) {
-      return 'Debe tener al menos 6 caracteres.';
-    }
-
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     final tema = Theme.of(context);
@@ -135,6 +86,7 @@ class _LoginScreenState extends State<LoginScreen> {
               constraints: const BoxConstraints(maxWidth: 440),
               child: Form(
                 key: _formKey,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -168,19 +120,38 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     TextFormField(
                       controller: _correo,
+                      maxLength: 254,
+                      buildCounter: (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        maxLength,
+                      }) => null,
                       keyboardType: TextInputType.emailAddress,
                       decoration: const InputDecoration(
                         labelText: 'Correo electrónico',
                         prefixIcon: Icon(Icons.email_outlined),
                         border: OutlineInputBorder(),
                       ),
-                      validator: _validarCorreo,
+                      validator: Validadores.correo,
                     ),
 
                     const SizedBox(height: 16),
 
                     TextFormField(
                       controller: _contrasena,
+                      maxLength: 64,
+                      buildCounter: (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        maxLength,
+                      }) => null,
+                      onChanged: (_) {
+                        if (_esRegistro && _confirmacion.text.isNotEmpty) {
+                          _confirmacionKey.currentState?.validate();
+                        }
+                      },
                       obscureText: !_mostrarContrasena,
                       decoration: InputDecoration(
                         labelText: 'Contraseña',
@@ -199,7 +170,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-                      validator: _validarContrasena,
+                      validator: Validadores.contrasena,
                     ),
 
                     if (_esRegistro) ...[
@@ -207,27 +178,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       TextFormField(
                         controller: _confirmacion,
+                        key: _confirmacionKey,
+                        maxLength: 64,
+                        buildCounter: (
+                          context, {
+                          required currentLength,
+                          required isFocused,
+                          maxLength,
+                        }) => null,
                         obscureText: true,
                         decoration: const InputDecoration(
                           labelText: 'Confirmar contraseña',
                           prefixIcon: Icon(Icons.lock_outline),
                           border: OutlineInputBorder(),
                         ),
-                        validator: (valor) {
-                          if (valor == null || valor.isEmpty) {
-                            return 'Confirma tu contraseña.';
-                          }
-
-                          if (valor.trim().isEmpty) {
-                            return 'La confirmación no puede contener solo espacios.';
-                          }
-
-                          if (valor != _contrasena.text) {
-                            return 'Las contraseñas no coinciden.';
-                          }
-
-                          return null;
-                        },
+                        validator: (valor) =>
+                            Validadores.confirmacion(valor, _contrasena.text),
                       ),
                     ],
 
