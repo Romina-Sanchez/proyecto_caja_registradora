@@ -265,9 +265,11 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
               const SizedBox(height: 16),
               TextFormField(
                 controller: _imagenController,
+                maxLength: 500,
                 decoration: const InputDecoration(
-                  labelText: 'URL de imagen (opcional)',
-                  hintText: 'https://...',
+                  labelText: 'Ruta local o URL de imagen (opcional)',
+                  hintText: 'https://... o assets/images/products/...',
+                  helperText: 'Las fotos locales se muestran sin conexión.',
                   prefixIcon: Icon(Icons.image_outlined),
                   border: OutlineInputBorder(),
                 ),
