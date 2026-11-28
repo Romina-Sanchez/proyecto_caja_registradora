@@ -17,6 +17,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
 
   String _categoriaSeleccionada = 'Todas';
   String _busqueda = '';
+  final TextEditingController _busquedaController = TextEditingController();
 
   bool _cargando = true;
   String? _error;
@@ -25,7 +26,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
     'Todas': Icons.grid_view_rounded,
     'Abarrotes': Icons.shopping_basket_outlined,
     'Bebidas': Icons.local_drink_outlined,
-    'Bebidas y lácteos': Icons.egg_alt_outlined,
+    'Lácteos': Icons.egg_alt_outlined,
     'Snacks y galletas': Icons.cookie_outlined,
     'Limpieza': Icons.cleaning_services_outlined,
     'Cuidado personal': Icons.spa_outlined,
@@ -36,6 +37,12 @@ class _ProductosScreenState extends State<ProductosScreen> {
   void initState() {
     super.initState();
     _cargarCatalogo();
+  }
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
   }
 
   // CARGAR PRODUCTOS Y CATEGORIAS
@@ -65,11 +72,11 @@ class _ProductosScreenState extends State<ProductosScreen> {
   // FILTRAR PRODUCTOS
   List<Producto> get _productosFiltrados {
     return _productos.where((producto) {
+      final texto = _busqueda.trim().toLowerCase();
       final coincideCategoria =
+          texto.isNotEmpty ||
           _categoriaSeleccionada == 'Todas' ||
           producto.categoria == _categoriaSeleccionada;
-
-      final texto = _busqueda.trim().toLowerCase();
 
       final coincideTexto =
           texto.isEmpty ||
@@ -251,6 +258,13 @@ class _ProductosScreenState extends State<ProductosScreen> {
               color: tema.colorScheme.onSurfaceVariant,
             ),
           ),
+          const SizedBox(height: 4),
+          Text(
+            'Los precios iniciales son referenciales y pueden editarse.',
+            style: tema.textTheme.bodySmall?.copyWith(
+              color: tema.colorScheme.onSurfaceVariant,
+            ),
+          ),
 
           const SizedBox(height: 16),
 
@@ -271,6 +285,7 @@ class _ProductosScreenState extends State<ProductosScreen> {
 
           // BUSCADOR
           TextField(
+            controller: _busquedaController,
             onChanged: (valor) {
               setState(() => _busqueda = valor);
             },
@@ -281,7 +296,11 @@ class _ProductosScreenState extends State<ProductosScreen> {
                   ? null
                   : IconButton(
                       onPressed: () {
-                        setState(() => _busqueda = '');
+                        _busquedaController.clear();
+                        setState(() {
+                          _busqueda = '';
+                          _categoriaSeleccionada = 'Todas';
+                        });
                       },
                       icon: const Icon(Icons.close),
                     ),
@@ -292,91 +311,95 @@ class _ProductosScreenState extends State<ProductosScreen> {
             ),
           ),
 
-          const SizedBox(height: 24),
+          if (_busqueda.trim().isEmpty) ...[
+            const SizedBox(height: 24),
 
-          // CATEGORIAS
-          Text(
-            'Categorías',
-            style: tema.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.bold,
+            // CATEGORIAS
+            Text(
+              'Categorías',
+              style: tema.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
 
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
 
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: _categorias.length + 1,
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 180,
-              mainAxisExtent: 112,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-            ),
-            itemBuilder: (context, index) {
-              final categoria = index == 0 ? 'Todas' : _categorias[index - 1];
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _categorias.length + 1,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 180,
+                mainAxisExtent: 112,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+              ),
+              itemBuilder: (context, index) {
+                final categoria = index == 0 ? 'Todas' : _categorias[index - 1];
 
-              final seleccionada = _categoriaSeleccionada == categoria;
+                final seleccionada = _categoriaSeleccionada == categoria;
 
-              return Card(
-                elevation: seleccionada ? 2 : 0,
-                color: seleccionada
-                    ? tema.colorScheme.primaryContainer
-                    : tema.colorScheme.surfaceContainerLow,
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => _seleccionarCategoria(categoria),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _iconos[categoria] ?? Icons.category_outlined,
-                          size: 28,
-                          color: seleccionada
-                              ? tema.colorScheme.onPrimaryContainer
-                              : tema.colorScheme.primary,
-                        ),
-                        const SizedBox(height: 7),
-                        Text(
-                          categoria,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: tema.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
+                return Card(
+                  elevation: seleccionada ? 2 : 0,
+                  color: seleccionada
+                      ? tema.colorScheme.primaryContainer
+                      : tema.colorScheme.surfaceContainerLow,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _seleccionarCategoria(categoria),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            _iconos[categoria] ?? Icons.category_outlined,
+                            size: 28,
                             color: seleccionada
                                 ? tema.colorScheme.onPrimaryContainer
-                                : null,
+                                : tema.colorScheme.primary,
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${_cantidadEnCategoria(categoria)} productos',
-                          style: tema.textTheme.bodySmall?.copyWith(
-                            color: seleccionada
-                                ? tema.colorScheme.onPrimaryContainer
-                                : tema.colorScheme.onSurfaceVariant,
+                          const SizedBox(height: 7),
+                          Text(
+                            categoria,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: tema.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: seleccionada
+                                  ? tema.colorScheme.onPrimaryContainer
+                                  : null,
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 3),
+                          Text(
+                            '${_cantidadEnCategoria(categoria)} productos',
+                            style: tema.textTheme.bodySmall?.copyWith(
+                              color: seleccionada
+                                  ? tema.colorScheme.onPrimaryContainer
+                                  : tema.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
-          ),
+                );
+              },
+            ),
+          ],
 
-          const SizedBox(height: 26),
+          const SizedBox(height: 16),
 
           // TITULO DE LA LISTA
           Row(
             children: [
               Expanded(
                 child: Text(
-                  _categoriaSeleccionada == 'Todas'
+                  _busqueda.trim().isNotEmpty
+                      ? 'Resultados de búsqueda'
+                      : _categoriaSeleccionada == 'Todas'
                       ? 'Todos los productos'
                       : _categoriaSeleccionada,
                   style: tema.textTheme.titleLarge?.copyWith(
@@ -384,7 +407,11 @@ class _ProductosScreenState extends State<ProductosScreen> {
                   ),
                 ),
               ),
-              Text('${productos.length}'),
+              Text(
+                _busqueda.trim().isNotEmpty
+                    ? '${productos.length} coincidencias'
+                    : '${productos.length} productos',
+              ),
             ],
           ),
 

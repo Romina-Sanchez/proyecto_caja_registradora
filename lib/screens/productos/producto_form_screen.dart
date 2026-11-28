@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../models/producto.dart';
 import '../../services/catalogo_service.dart';
+import '../../utils/validadores.dart';
 
 class ProductoFormScreen extends StatefulWidget {
   final Producto? producto;
@@ -25,10 +27,11 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
   final List<String> _categorias = [
     'Bebidas',
     'Lácteos',
-    'Snacks',
+    'Snacks y galletas',
     'Abarrotes',
     'Limpieza',
     'Cuidado personal',
+    'Hogar',
     'Cocina',
     'Otros',
   ];
@@ -79,16 +82,15 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
     setState(() => _guardando = true);
 
     try {
-      final precio = double.parse(
-        _precioController.text.trim().replaceAll(',', '.'),
-      );
+      if (!_formKey.currentState!.validate()) return;
+      final precioCentimos = Validadores.precioCentimos(_precioController.text);
 
       final producto = Producto(
         id:
             widget.producto?.id ??
             'PROD_${DateTime.now().microsecondsSinceEpoch}',
         nombre: _nombreController.text.trim(),
-        precioCentimos: (precio * 100).round(),
+        precioCentimos: precioCentimos,
         categoria: _categoria,
         codigoBarras: _codigoController.text.trim().isEmpty
             ? null
@@ -138,6 +140,7 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
       body: SafeArea(
         child: Form(
           key: _formKey,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
           child: ListView(
             padding: const EdgeInsets.all(20),
             children: [
@@ -155,8 +158,11 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
               const SizedBox(height: 24),
               TextFormField(
                 controller: _nombreController,
+                maxLength: 50,
+                inputFormatters: [LengthLimitingTextInputFormatter(50)],
                 decoration: const InputDecoration(
                   labelText: 'Nombre del producto *',
+                  hintText: 'Ej. Coca-Cola Original',
                   prefixIcon: Icon(Icons.shopping_bag_outlined),
                   border: OutlineInputBorder(),
                 ),
@@ -166,8 +172,12 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
               const SizedBox(height: 16),
               TextFormField(
                 controller: _marcaController,
+                maxLength: 50,
+                inputFormatters: [LengthLimitingTextInputFormatter(50)],
                 decoration: const InputDecoration(
                   labelText: 'Marca',
+                  hintText: 'Marca comercial del producto',
+                  helperText: 'Ej. Coca-Cola, Gloria, Laive o Nestlé',
                   prefixIcon: Icon(Icons.sell_outlined),
                   border: OutlineInputBorder(),
                 ),
@@ -175,9 +185,13 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
               const SizedBox(height: 16),
               TextFormField(
                 controller: _presentacionController,
+                maxLength: 50,
+                inputFormatters: [LengthLimitingTextInputFormatter(50)],
                 decoration: const InputDecoration(
                   labelText: 'Presentación',
-                  hintText: 'Ej. 500 ml, 1 kg, paquete de 6',
+                  hintText: 'Contenido, peso o formato del producto',
+                  helperText:
+                      'Ej. botella de 500 ml, bolsa de 1 kg, lata de 400 g',
                   prefixIcon: Icon(Icons.scale_outlined),
                   border: OutlineInputBorder(),
                 ),
@@ -188,27 +202,20 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(20),
+                  FilteringTextInputFormatter.allow(
+                    RegExp(r'[0-9.,+\-/:;a-zA-Z]'),
+                  ),
+                ],
                 decoration: const InputDecoration(
-                  labelText: 'Precio en soles *',
+                  labelText: 'Precio *',
+                  hintText: 'Ej. 3.50',
                   prefixText: 'S/ ',
                   prefixIcon: Icon(Icons.payments_outlined),
                   border: OutlineInputBorder(),
                 ),
-                validator: (valor) {
-                  if (valor == null || valor.trim().isEmpty) {
-                    return 'Ingresa el precio';
-                  }
-
-                  final precio = double.tryParse(
-                    valor.trim().replaceAll(',', '.'),
-                  );
-
-                  if (precio == null || precio < 0) {
-                    return 'Ingresa un precio válido';
-                  }
-
-                  return null;
-                },
+                validator: Validadores.precio,
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -241,6 +248,19 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
                   border: OutlineInputBorder(),
                 ),
                 keyboardType: TextInputType.number,
+                maxLength: 14,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(14),
+                ],
+                validator: (valor) {
+                  if (valor == null || valor.isEmpty) return null;
+                  if (!RegExp(r'^(\d{8}|\d{12}|\d{13}|\d{14})$')
+                      .hasMatch(valor)) {
+                    return 'Ingresa un código comercial de 8, 12, 13 o 14 dígitos.';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: 16),
               TextFormField(

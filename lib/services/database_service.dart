@@ -22,7 +22,7 @@ class DatabaseService {
 
     return openDatabase(
       ruta,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE productos (
@@ -38,6 +38,7 @@ class DatabaseService {
           )
         ''');
 
+        await _normalizarCategorias(db);
         await _insertarProductosIniciales(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
@@ -56,12 +57,16 @@ class DatabaseService {
           // Los productos anteriores se conservan.
           await _insertarProductosIniciales(db);
         }
+        if (oldVersion < 3) {
+          await _normalizarCategorias(db);
+          await _insertarProductosIniciales(db);
+        }
       },
     );
   }
 
   Future<void> _insertarProductosIniciales(DatabaseExecutor db) async {
-    const productos = <Producto>[
+    const productosBase = <Producto>[
       Producto(
         id: 'PROD001',
         nombre: 'Arroz',
@@ -98,7 +103,7 @@ class DatabaseService {
         id: 'PROD005',
         nombre: 'Leche evaporada',
         precioCentimos: 420,
-        categoria: 'Bebidas y lácteos',
+        categoria: 'Lácteos',
         marca: 'Gloria',
         presentacion: '400 g',
       ),
@@ -228,7 +233,7 @@ class DatabaseService {
         id: 'PROD021',
         nombre: 'Leche evaporada',
         precioCentimos: 450,
-        categoria: 'Bebidas y lácteos',
+        categoria: 'Lácteos',
         marca: 'Ideal',
         presentacion: '400 g',
       ),
@@ -236,7 +241,7 @@ class DatabaseService {
         id: 'PROD022',
         nombre: 'Leche UHT',
         precioCentimos: 520,
-        categoria: 'Bebidas y lácteos',
+        categoria: 'Lácteos',
         marca: 'Gloria',
         presentacion: '1 litro',
       ),
@@ -244,7 +249,7 @@ class DatabaseService {
         id: 'PROD023',
         nombre: 'Yogur de fresa',
         precioCentimos: 650,
-        categoria: 'Bebidas y lácteos',
+        categoria: 'Lácteos',
         marca: 'Gloria',
         presentacion: '1 litro',
       ),
@@ -252,7 +257,7 @@ class DatabaseService {
         id: 'PROD024',
         nombre: 'Queso edam',
         precioCentimos: 1250,
-        categoria: 'Bebidas y lácteos',
+        categoria: 'Lácteos',
         marca: 'Genérico',
         presentacion: '250 g',
       ),
@@ -470,17 +475,618 @@ class DatabaseService {
       ),
     ];
 
+    const productosAdicionales = <Producto>[
+      Producto(
+        id: 'PROD051',
+        nombre: 'Gaseosa Pepsi regular',
+        marca: 'Pepsi',
+        presentacion: '500 ml',
+        categoria: 'Bebidas',
+        precioCentimos: 300,
+      ),
+      Producto(
+        id: 'PROD052',
+        nombre: 'Agua sin gas',
+        marca: 'Cielo',
+        presentacion: '625 ml',
+        categoria: 'Bebidas',
+        precioCentimos: 180,
+      ),
+      Producto(
+        id: 'PROD053',
+        nombre: 'Néctar de durazno',
+        marca: 'Pulp',
+        presentacion: '300 ml',
+        categoria: 'Bebidas',
+        precioCentimos: 200,
+      ),
+      Producto(
+        id: 'PROD054',
+        nombre: 'Gaseosa Coca-Cola regular',
+        marca: 'Coca-Cola',
+        presentacion: '1.5 L',
+        categoria: 'Bebidas',
+        precioCentimos: 750,
+      ),
+      Producto(
+        id: 'PROD055',
+        nombre: 'Gaseosa Inca Kola regular',
+        marca: 'Inca Kola',
+        presentacion: '1.5 L',
+        categoria: 'Bebidas',
+        precioCentimos: 700,
+      ),
+      Producto(
+        id: 'PROD056',
+        nombre: 'Gaseosa Pepsi regular',
+        marca: 'Pepsi',
+        presentacion: '1.5 L',
+        categoria: 'Bebidas',
+        precioCentimos: 650,
+      ),
+      Producto(
+        id: 'PROD057',
+        nombre: 'Agua San Luis sin gas',
+        marca: 'San Luis',
+        presentacion: '1.5 L',
+        categoria: 'Bebidas',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD058',
+        nombre: 'Agua Cielo sin gas',
+        marca: 'Cielo',
+        presentacion: '2.5 L',
+        categoria: 'Bebidas',
+        precioCentimos: 400,
+      ),
+      Producto(
+        id: 'PROD059',
+        nombre: 'Jugo de naranja',
+        marca: 'Frugos',
+        presentacion: '1 L',
+        categoria: 'Bebidas',
+        precioCentimos: 650,
+      ),
+      Producto(
+        id: 'PROD060',
+        nombre: 'Bebida hidratante sabor frutas',
+        marca: 'Gatorade',
+        presentacion: '500 ml',
+        categoria: 'Bebidas',
+        precioCentimos: 450,
+      ),
+      Producto(
+        id: 'PROD061',
+        nombre: 'Néctar de durazno',
+        marca: 'Pulp',
+        presentacion: '1 L',
+        categoria: 'Bebidas',
+        precioCentimos: 500,
+      ),
+      Producto(
+        id: 'PROD062',
+        nombre: 'Manjar blanco',
+        marca: 'Gloria',
+        presentacion: '250 g',
+        categoria: 'Lácteos',
+        precioCentimos: 450,
+      ),
+      Producto(
+        id: 'PROD063',
+        nombre: 'Queso fresco',
+        marca: 'Laive',
+        presentacion: '250 g',
+        categoria: 'Lácteos',
+        precioCentimos: 440,
+      ),
+      Producto(
+        id: 'PROD064',
+        nombre: 'Leche UHT entera',
+        marca: 'Laive',
+        presentacion: '1 L',
+        categoria: 'Lácteos',
+        precioCentimos: 580,
+      ),
+      Producto(
+        id: 'PROD065',
+        nombre: 'Leche UHT entera',
+        marca: 'Gloria',
+        presentacion: '1 L sin lactosa',
+        categoria: 'Lácteos',
+        precioCentimos: 650,
+      ),
+      Producto(
+        id: 'PROD066',
+        nombre: 'Yogur bebible de fresa',
+        marca: 'Laive',
+        presentacion: '1 L',
+        categoria: 'Lácteos',
+        precioCentimos: 700,
+      ),
+      Producto(
+        id: 'PROD067',
+        nombre: 'Yogur bebible de vainilla',
+        marca: 'Gloria',
+        presentacion: '1 L',
+        categoria: 'Lácteos',
+        precioCentimos: 650,
+      ),
+      Producto(
+        id: 'PROD068',
+        nombre: 'Leche evaporada entera',
+        marca: 'Bonlé',
+        presentacion: '400 g',
+        categoria: 'Lácteos',
+        precioCentimos: 400,
+      ),
+      Producto(
+        id: 'PROD069',
+        nombre: 'Yogur bebible de fresa',
+        marca: 'Bonlé',
+        presentacion: '1 L',
+        categoria: 'Lácteos',
+        precioCentimos: 600,
+      ),
+      Producto(
+        id: 'PROD070',
+        nombre: 'Queso edam',
+        marca: 'Laive',
+        presentacion: '250 g',
+        categoria: 'Lácteos',
+        precioCentimos: 1500,
+      ),
+      Producto(
+        id: 'PROD071',
+        nombre: 'Arroz extra',
+        marca: 'Costeño',
+        presentacion: '5 kg',
+        categoria: 'Abarrotes',
+        precioCentimos: 2350,
+      ),
+      Producto(
+        id: 'PROD072',
+        nombre: 'Arroz extra',
+        marca: 'Paisana',
+        presentacion: '1 kg',
+        categoria: 'Abarrotes',
+        precioCentimos: 480,
+      ),
+      Producto(
+        id: 'PROD073',
+        nombre: 'Aceite vegetal',
+        marca: 'Primor',
+        presentacion: '900 ml',
+        categoria: 'Abarrotes',
+        precioCentimos: 850,
+      ),
+      Producto(
+        id: 'PROD074',
+        nombre: 'Aceite vegetal',
+        marca: 'Cocinero',
+        presentacion: '1 L',
+        categoria: 'Abarrotes',
+        precioCentimos: 780,
+      ),
+      Producto(
+        id: 'PROD075',
+        nombre: 'Fideos spaghetti',
+        marca: 'Nicolini',
+        presentacion: '500 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD076',
+        nombre: 'Fideos codito',
+        marca: 'Don Vittorio',
+        presentacion: '250 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 220,
+      ),
+      Producto(
+        id: 'PROD077',
+        nombre: 'Avena tradicional',
+        marca: '3 Ositos',
+        presentacion: '160 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 250,
+      ),
+      Producto(
+        id: 'PROD078',
+        nombre: 'Café instantáneo clásico',
+        marca: 'Nescafé',
+        presentacion: '170 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 2200,
+      ),
+      Producto(
+        id: 'PROD079',
+        nombre: 'Mayonesa clásica',
+        marca: 'Alacena',
+        presentacion: '350 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 550,
+      ),
+      Producto(
+        id: 'PROD080',
+        nombre: 'Atún en aceite',
+        marca: 'Florida',
+        presentacion: '170 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 580,
+      ),
+      Producto(
+        id: 'PROD081',
+        nombre: 'Azúcar rubia',
+        marca: 'Cartavio',
+        presentacion: '1 kg',
+        categoria: 'Abarrotes',
+        precioCentimos: 450,
+      ),
+      Producto(
+        id: 'PROD082',
+        nombre: 'Harina preparada',
+        marca: 'Nicolini',
+        presentacion: '1 kg',
+        categoria: 'Abarrotes',
+        precioCentimos: 500,
+      ),
+      Producto(
+        id: 'PROD083',
+        nombre: 'Sal de mesa yodada',
+        marca: 'Emsal',
+        presentacion: '1 kg',
+        categoria: 'Abarrotes',
+        precioCentimos: 220,
+      ),
+      Producto(
+        id: 'PROD084',
+        nombre: 'Lenteja',
+        marca: 'Costeño',
+        presentacion: '500 g',
+        categoria: 'Abarrotes',
+        precioCentimos: 550,
+      ),
+      Producto(
+        id: 'PROD085',
+        nombre: 'Galletas bañadas en chocolate',
+        marca: 'Princesa',
+        presentacion: 'paquete',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 150,
+      ),
+      Producto(
+        id: 'PROD086',
+        nombre: 'Galletas de chocolate',
+        marca: 'Pícaras',
+        presentacion: 'paquete',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 180,
+      ),
+      Producto(
+        id: 'PROD087',
+        nombre: 'Galletas Oreo clásicas',
+        marca: 'Oreo',
+        presentacion: 'paquete 6 unidades',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 250,
+      ),
+      Producto(
+        id: 'PROD088',
+        nombre: 'Papas fritas sabor crema y cebolla',
+        marca: 'Lay’s',
+        presentacion: 'paquete',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD089',
+        nombre: 'Papas fritas sabor queso',
+        marca: 'Doritos',
+        presentacion: 'paquete',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD090',
+        nombre: 'Chocolate con leche',
+        marca: 'Sublime',
+        presentacion: 'barra grande',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 550,
+      ),
+      Producto(
+        id: 'PROD091',
+        nombre: 'Galletas de vainilla',
+        marca: 'Field',
+        presentacion: 'paquete',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 280,
+      ),
+      Producto(
+        id: 'PROD092',
+        nombre: 'Galletas wafer de chocolate',
+        marca: 'Casino',
+        presentacion: 'paquete',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 300,
+      ),
+      Producto(
+        id: 'PROD093',
+        nombre: 'Chocolate con maní',
+        marca: 'Sublime',
+        presentacion: 'barra',
+        categoria: 'Snacks y galletas',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD094',
+        nombre: 'Detergente en polvo',
+        marca: 'Ace',
+        presentacion: '800 g',
+        categoria: 'Limpieza',
+        precioCentimos: 850,
+      ),
+      Producto(
+        id: 'PROD095',
+        nombre: 'Detergente en polvo',
+        marca: 'Bolívar',
+        presentacion: '2 kg',
+        categoria: 'Limpieza',
+        precioCentimos: 1850,
+      ),
+      Producto(
+        id: 'PROD096',
+        nombre: 'Detergente líquido',
+        marca: 'Ariel',
+        presentacion: '700 ml',
+        categoria: 'Limpieza',
+        precioCentimos: 1200,
+      ),
+      Producto(
+        id: 'PROD097',
+        nombre: 'Lavavajillas líquido',
+        marca: 'Sapolio',
+        presentacion: '500 ml',
+        categoria: 'Limpieza',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD098',
+        nombre: 'Lejía tradicional',
+        marca: 'Clorox',
+        presentacion: '2 L',
+        categoria: 'Limpieza',
+        precioCentimos: 650,
+      ),
+      Producto(
+        id: 'PROD099',
+        nombre: 'Limpiador de pisos floral',
+        marca: 'Poett',
+        presentacion: '900 ml',
+        categoria: 'Limpieza',
+        precioCentimos: 550,
+      ),
+      Producto(
+        id: 'PROD100',
+        nombre: 'Suavizante de ropa',
+        marca: 'Bolívar',
+        presentacion: '700 ml',
+        categoria: 'Limpieza',
+        precioCentimos: 650,
+      ),
+      Producto(
+        id: 'PROD101',
+        nombre: 'Acondicionador reparación',
+        marca: 'Head & Shoulders',
+        presentacion: '375 ml',
+        categoria: 'Cuidado personal',
+        precioCentimos: 1200,
+      ),
+      Producto(
+        id: 'PROD102',
+        nombre: 'Champú reparación',
+        marca: 'Pantene',
+        presentacion: '400 ml',
+        categoria: 'Cuidado personal',
+        precioCentimos: 1400,
+      ),
+      Producto(
+        id: 'PROD103',
+        nombre: 'Champú hidratación',
+        marca: 'Sedal',
+        presentacion: '340 ml',
+        categoria: 'Cuidado personal',
+        precioCentimos: 900,
+      ),
+      Producto(
+        id: 'PROD104',
+        nombre: 'Pasta dental triple acción',
+        marca: 'Colgate',
+        presentacion: '90 g',
+        categoria: 'Cuidado personal',
+        precioCentimos: 450,
+      ),
+      Producto(
+        id: 'PROD105',
+        nombre: 'Jabón antibacterial',
+        marca: 'Protex',
+        presentacion: 'barra 110 g',
+        categoria: 'Cuidado personal',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD106',
+        nombre: 'Desodorante roll-on',
+        marca: 'Rexona',
+        presentacion: '50 ml',
+        categoria: 'Cuidado personal',
+        precioCentimos: 1100,
+      ),
+      Producto(
+        id: 'PROD107',
+        nombre: 'Servilletas de papel',
+        marca: 'Elite',
+        presentacion: 'paquete de 100 unidades',
+        categoria: 'Hogar',
+        precioCentimos: 550,
+      ),
+      Producto(
+        id: 'PROD108',
+        nombre: 'Cepillo dental medio',
+        marca: 'Colgate',
+        presentacion: '1 unidad',
+        categoria: 'Cuidado personal',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD109',
+        nombre: 'Jabón de tocador',
+        marca: 'Dove',
+        presentacion: 'barra 90 g',
+        categoria: 'Cuidado personal',
+        precioCentimos: 500,
+      ),
+      Producto(
+        id: 'PROD110',
+        nombre: 'Papel toalla',
+        marca: 'Elite',
+        presentacion: '2 rollos',
+        categoria: 'Hogar',
+        precioCentimos: 750,
+      ),
+      Producto(
+        id: 'PROD111',
+        nombre: 'Pilas alcalinas AA',
+        marca: 'Duracell',
+        presentacion: '2 unidades',
+        categoria: 'Hogar',
+        precioCentimos: 850,
+      ),
+      Producto(
+        id: 'PROD112',
+        nombre: 'Fósforos de seguridad',
+        marca: 'Inti',
+        presentacion: 'caja',
+        categoria: 'Hogar',
+        precioCentimos: 180,
+      ),
+      Producto(
+        id: 'PROD113',
+        nombre: 'Esponja multiuso',
+        marca: 'Scotch-Brite',
+        presentacion: '1 unidad',
+        categoria: 'Hogar',
+        precioCentimos: 350,
+      ),
+      Producto(
+        id: 'PROD114',
+        nombre: 'Bolsa para basura',
+        marca: 'Rey',
+        presentacion: 'paquete 10 unidades',
+        categoria: 'Hogar',
+        precioCentimos: 600,
+      ),
+      Producto(
+        id: 'PROD115',
+        nombre: 'Vela blanca',
+        marca: 'Gloria',
+        presentacion: '1 unidad',
+        categoria: 'Hogar',
+        precioCentimos: 250,
+      ),
+      Producto(
+        id: 'PROD116',
+        nombre: 'Taza de vidrio',
+        marca: 'Récord',
+        presentacion: '1 unidad',
+        categoria: 'Cocina',
+        precioCentimos: 500,
+      ),
+      Producto(
+        id: 'PROD117',
+        nombre: 'Contenedor plástico para alimentos',
+        marca: 'Rey',
+        presentacion: '1 unidad',
+        categoria: 'Cocina',
+        precioCentimos: 700,
+      ),
+      Producto(
+        id: 'PROD118',
+        nombre: 'Papel aluminio',
+        marca: 'Rey',
+        presentacion: 'rollo 7.5 m',
+        categoria: 'Cocina',
+        precioCentimos: 550,
+      ),
+      Producto(
+        id: 'PROD119',
+        nombre: 'Film plástico para alimentos',
+        marca: 'Rey',
+        presentacion: 'rollo',
+        categoria: 'Cocina',
+        precioCentimos: 500,
+      ),
+      Producto(
+        id: 'PROD120',
+        nombre: 'Vasos descartables',
+        marca: 'Rey',
+        presentacion: '50 unidades',
+        categoria: 'Cocina',
+        precioCentimos: 500,
+      ),
+    ];
+    final filas = await db.query(
+      'productos',
+      columns: ['id', 'nombre', 'marca', 'presentacion'],
+    );
+    final ids = filas.map((fila) => fila['id'] as String).toSet();
+    String identidad(String nombre, String marca, String presentacion) =>
+        '${nombre.trim().toLowerCase()}|${marca.trim().toLowerCase()}|${presentacion.trim().toLowerCase()}';
+    final identidades = filas
+        .map(
+          (fila) => identidad(
+            fila['nombre'] as String,
+            fila['marca'] as String? ?? '',
+            fila['presentacion'] as String? ?? '',
+          ),
+        )
+        .toSet();
     final batch = db.batch();
-
-    for (final producto in productos) {
-      batch.insert(
-        'productos',
-        producto.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+    for (final producto in [...productosBase, ...productosAdicionales]) {
+      final clave = identidad(
+        producto.nombre,
+        producto.marca,
+        producto.presentacion,
       );
+      if (!ids.contains(producto.id) && !identidades.contains(clave)) {
+        batch.insert(
+          'productos',
+          producto.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        ids.add(producto.id);
+        identidades.add(clave);
+      }
     }
-
     await batch.commit(noResult: true);
+  }
+
+  Future<void> _normalizarCategorias(DatabaseExecutor db) async {
+    await db.update(
+      'productos',
+      {'categoria': 'Snacks y galletas'},
+      where: 'LOWER(categoria) = ?',
+      whereArgs: ['snacks'],
+    );
+    await db.rawUpdate('''
+      UPDATE productos SET categoria = CASE
+        WHEN LOWER(nombre) LIKE '%leche%' OR LOWER(nombre) LIKE '%yogur%' OR LOWER(nombre) LIKE '%queso%' OR LOWER(nombre) LIKE '%mantequilla%' OR LOWER(marca) LIKE '%bonlé%' THEN 'Lácteos'
+        WHEN LOWER(nombre) LIKE '%agua%' OR LOWER(nombre) LIKE '%gaseosa%' OR LOWER(nombre) LIKE '%jugo%' OR LOWER(nombre) LIKE '%bebida%' THEN 'Bebidas'
+        ELSE 'Otros' END
+      WHERE LOWER(categoria) IN ('bebidas y lácteos', 'bebidas y lacteos')
+    ''');
   }
 
   Future<void> cerrar() async {

@@ -175,7 +175,7 @@ class CatalogoService {
       id: 'PROD005',
       nombre: 'Leche evaporada',
       precioCentimos: 420,
-      categoria: 'Bebidas y lácteos',
+      categoria: 'Lácteos',
       marca: 'Gloria',
       presentacion: '400 g',
     ),
