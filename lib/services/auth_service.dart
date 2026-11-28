@@ -39,6 +39,16 @@ class AuthService {
     }
   }
 
+  static Future<void> enviarCorreoRestablecimiento({
+    required String correo,
+  }) async {
+    try {
+      await _auth.sendPasswordResetEmail(email: correo.trim());
+    } on FirebaseAuthException catch (e) {
+      throw Exception(_mensajeErrorRestablecimiento(e.code));
+    }
+  }
+
   // Cerrar sesión.
   static Future<void> cerrarSesion() async {
     await _auth.signOut();
@@ -62,6 +72,23 @@ class AuthService {
         return 'Demasiados intentos. Inténtalo más tarde.';
       default:
         return 'No se pudo completar la operación. Inténtalo nuevamente.';
+    }
+  }
+
+  static String _mensajeErrorRestablecimiento(String codigo) {
+    switch (codigo) {
+      case 'invalid-email':
+        return 'El correo electrónico no tiene un formato válido.';
+      case 'user-not-found':
+        return 'No encontramos una cuenta asociada a ese correo.';
+      case 'network-request-failed':
+        return 'No hay conexión. Comprueba tu internet e inténtalo otra vez.';
+      case 'too-many-requests':
+        return 'Se enviaron demasiadas solicitudes. Inténtalo más tarde.';
+      case 'operation-not-allowed':
+        return 'La recuperación por correo no está habilitada en Firebase.';
+      default:
+        return 'No se pudo enviar el correo de recuperación. Inténtalo nuevamente.';
     }
   }
 }
