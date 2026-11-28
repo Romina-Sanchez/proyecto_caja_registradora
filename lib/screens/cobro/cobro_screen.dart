@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../models/venta.dart';
 import '../../services/carrito_service.dart';
-import '../../services/configuracion_service.dart';
 import '../../widgets/producto_imagen.dart';
+import '../ventas/comprobante_screen.dart';
+import '../ventas/historial_screen.dart';
+import 'procesar_cobro_screen.dart';
 
 class PantallaCobro extends StatelessWidget {
   const PantallaCobro({super.key});
@@ -20,10 +23,25 @@ class PantallaCobro extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Resumen de compra',
-                style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontSize: 26, fontWeight: FontWeight.bold),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Resumen de compra',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontSize: 26, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Historial de ventas',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const HistorialScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.history),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               Text(
@@ -185,7 +203,7 @@ class PantallaCobro extends StatelessWidget {
                       child: ElevatedButton.icon(
                         onPressed: items.isEmpty
                             ? null
-                            : () => _mostrarMetodosPago(context),
+                            : () => _abrirProcesador(context),
                         icon: const Icon(Icons.payment),
                         label: const Text('Continuar al pago'),
                         style: ElevatedButton.styleFrom(
@@ -240,59 +258,13 @@ class PantallaCobro extends StatelessWidget {
     );
   }
 
-  Future<void> _mostrarMetodosPago(BuildContext context) async {
-    const opciones = {
-      'efectivo': ('Efectivo', Icons.money),
-      'tarjeta': ('Tarjeta', Icons.credit_card),
-      'billetera_digital': (
-        'Billetera digital',
-        Icons.account_balance_wallet_outlined,
-      ),
-    };
-    final activos = ConfiguracionService.metodosPago.value.entries
-        .where((entry) => entry.value)
-        .map((entry) => entry.key)
-        .toList();
-
-    if (activos.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Activa al menos un método de pago en Ajustes.'),
-        ),
-      );
-      return;
-    }
-
-    final seleccionado = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'Método de pago',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
-            for (final clave in activos)
-              ListTile(
-                leading: Icon(opciones[clave]!.$2),
-                title: Text(opciones[clave]!.$1),
-                onTap: () => Navigator.pop(context, clave),
-              ),
-          ],
-        ),
-      ),
+  Future<void> _abrirProcesador(BuildContext context) async {
+    final venta = await Navigator.of(context).push<Venta>(
+      MaterialPageRoute(builder: (_) => const ProcesarCobroScreen()),
     );
-    if (seleccionado == null || !context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Método seleccionado: ${opciones[seleccionado]!.$1}.'),
-      ),
-    );
+    if (venta == null || !context.mounted) return;
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => ComprobanteScreen(venta: venta)));
   }
 }
