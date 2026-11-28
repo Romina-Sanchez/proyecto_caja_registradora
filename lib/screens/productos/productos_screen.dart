@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/producto.dart';
 import '../../services/catalogo_service.dart';
+import '../../widgets/producto_imagen.dart';
 import 'producto_form_screen.dart';
 
 class ProductosScreen extends StatefulWidget {
@@ -456,31 +457,10 @@ class _ProductosScreenState extends State<ProductosScreen> {
                         children: [
                           // IMAGEN DEL PRODUCTO
                           Expanded(
-                            child: Container(
+                            child: ProductoImagen(
+                              producto: producto,
                               width: double.infinity,
-                              color: tema.colorScheme.surfaceContainerHighest,
-                              child:
-                                  producto.imagenPath != null &&
-                                      producto.imagenPath!.startsWith('http')
-                                  ? Image.network(
-                                      producto.imagenPath!,
-                                      fit: BoxFit.contain,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                            return Icon(
-                                              Icons.inventory_2_outlined,
-                                              size: 48,
-                                              color: tema
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                            );
-                                          },
-                                    )
-                                  : Icon(
-                                      Icons.inventory_2_outlined,
-                                      size: 48,
-                                      color: tema.colorScheme.onSurfaceVariant,
-                                    ),
+                              height: double.infinity,
                             ),
                           ),
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/carrito_service.dart';
 import '../../services/configuracion_service.dart';
+import '../../widgets/producto_imagen.dart';
 
 class PantallaCobro extends StatelessWidget {
   const PantallaCobro({super.key});
@@ -53,21 +54,11 @@ class PantallaCobro extends StatelessWidget {
                                 children: [
                                   Row(
                                     children: [
-                                      Container(
+                                      ProductoImagen(
+                                        producto: producto,
                                         width: 48,
                                         height: 48,
-                                        decoration: BoxDecoration(
-                                          color:
-                                              colores.surfaceContainerHighest,
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          Icons.shopping_bag_outlined,
-                                          color: colores.primary,
-                                          size: 26,
-                                        ),
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
                                       const SizedBox(width: 12),
                                       Expanded(

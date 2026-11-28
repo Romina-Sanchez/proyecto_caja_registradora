@@ -12,6 +12,7 @@ import '../../services/camera_service.dart';
 import '../../services/carrito_service.dart';
 import '../../services/catalogo_service.dart';
 import '../../services/reconocimiento_service.dart';
+import '../../widgets/producto_imagen.dart';
 
 class PantallaEscaneo extends StatefulWidget {
   const PantallaEscaneo({super.key});
@@ -228,7 +229,12 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                         itemBuilder: (context, index) {
                           final producto = catalogo[index];
                           return ListTile(
-                            leading: const Icon(Icons.inventory_2_outlined),
+                            leading: ProductoImagen(
+                              producto: producto,
+                              width: 48,
+                              height: 48,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                             title: Text(producto.nombreCompleto),
                             subtitle: Text(
                               '${producto.categoria} · ${producto.precioFormateado}',
@@ -314,6 +320,12 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                         itemBuilder: (context, index) {
                           final producto = productos[index];
                           return ListTile(
+                            leading: ProductoImagen(
+                              producto: producto,
+                              width: 48,
+                              height: 48,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                             title: Text(producto.nombreCompleto),
                             subtitle: Text(
                               '${producto.categoria} · ${producto.precioFormateado}',
@@ -808,7 +820,12 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
             (producto) => Card(
               color: colores.surfaceContainerLow,
               child: ListTile(
-                leading: Icon(Icons.help_outline, color: colores.primary),
+                leading: ProductoImagen(
+                  producto: producto,
+                  width: 48,
+                  height: 48,
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 title: Text(producto.nombreCompleto),
                 subtitle: Text(
                   '${producto.categoria} · ${producto.precioFormateado}',
@@ -873,6 +890,13 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                 });
               },
             ),
+            ProductoImagen(
+              producto: producto,
+              width: 40,
+              height: 48,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
