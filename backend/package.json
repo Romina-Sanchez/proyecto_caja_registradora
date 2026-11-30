@@ -2,14 +2,14 @@
   "name": "caja-registradora-api",
   "version": "1.0.0",
   "private": true,
-  "description": "API académica para simular cobros de caja registradora",
+  "description": "API académica central de catálogo, inventario y cobros simulados",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test"
   },
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.5" },
   "dependencies": {
     "dotenv": "^16.4.7",
     "express": "^5.1.0",

@@ -1,61 +1,103 @@
-# API académica de cobros
+# Backend central de Caja Registradora
 
-Servicio independiente en Node.js/Express para simular cobros. **No procesa dinero real ni recibe números de tarjeta, CVV, claves QR ni credenciales bancarias.** Tarjeta y QR son respuestas aleatorias de simulación. El efectivo se calcula en el servidor.
+Backend académico con Node.js, Express y una única base SQLite persistente. El servidor central es la fuente de verdad del catálogo, stock, movimientos, ventas, pagos e idempotencia. La base se crea en `data/minimarket.sqlite` de forma predeterminada y permanece fuera de Git.
 
-## Requisitos e inicio
+## Requisitos y configuración
 
-- Node.js 22 o posterior y npm.
-- Firebase Admin SDK con credenciales de servicio fuera del repositorio.
+- Node.js **22.5 o posterior** (usa el módulo integrado `node:sqlite`).
+- Firebase Authentication configurado en Flutter.
+- Firebase Admin configurado en el servidor para verificar los ID tokens.
+
+Desde PowerShell:
 
 ```powershell
 cd backend
 npm install
 Copy-Item .env.example .env
-$env:GOOGLE_APPLICATION_CREDENTIALS = 'C:\ruta\segura\service-account.json'
-$env:GOOGLE_CLOUD_PROJECT = 'tu-proyecto-firebase'
+$env:GOOGLE_APPLICATION_CREDENTIALS = 'C:\ruta-segura\firebase-admin.json'
+$env:GOOGLE_CLOUD_PROJECT = 'id-del-proyecto-firebase'
+$env:ADMIN_UIDS = 'uid-firebase-del-administrador'
 npm start
 ```
 
-No guardes el JSON de cuenta de servicio ni `.env` en Git. En Flutter, `AuthService.usuarioActual.getIdToken()` proporciona el token Bearer que la API verifica con Firebase Admin.
+`ADMIN_UIDS` es una lista separada por comas de UIDs Firebase permitidos para sincronizar/editar el catálogo y registrar cambios de inventario. Los demás usuarios autenticados pueden consultar, vender y ver el historial compartido. El servidor siempre obtiene el UID del token verificado; no acepta el UID del cajero en una venta nueva ni en un movimiento.
 
-Para usar un emulador Android, define `PAYMENTS_API_URL=http://10.0.2.2:3000` al ejecutar Flutter. En dispositivo físico usa la IP LAN del equipo que ejecuta la API. En producción configura HTTPS; no expongas esta simulación a Internet sin TLS y controles operativos.
+Para usar otra ubicación de base de datos, define `CENTRAL_DB_PATH`. Si había una instalación anterior con el JSON de idempotencia, `IDEMPOTENCY_STORE` permite importar esas claves una sola vez a SQLite. Las nuevas claves se guardan en SQLite. No borres el archivo antiguo hasta comprobar que el servidor nuevo inicia correctamente.
+
+La API escucha en `0.0.0.0` para aceptar equipos de la misma red local. `GET /api/health` informa si está funcionando y la versión del esquema. Si Firebase Admin no está configurado, la API muestra health, pero bloquea operaciones privadas y cobros.
+
+## Catálogo y stock inicial de demostración
+
+Al crear la base, el servidor incorpora exactamente los 70 IDs de demostración existentes. Las cantidades son ficticias, variadas, tienen mínimo 5 y quedan marcadas con `demo=true`; los movimientos iniciales también quedan marcados como demostración. Hay productos agotados, bajos y disponibles. La bandera `settings.demo_inventory_v1` hace que esta carga ocurra una sola vez. Reiniciar el backend conserva productos, existencias y movimientos. Las ejecuciones posteriores no cambian stock ya registrado.
+
+El administrador puede usar **Sincronizar catálogo e historial local** desde Inventario. Sincroniza metadata del SQLite del teléfono (incluidos productos manuales) y migra ventas locales anteriores. La sincronización conserva IDs y stock central: nunca envía el stock local como valor autoritativo. En conflictos de metadata, gana el último envío autorizado del administrador; el ajuste de existencias solo se realiza con los endpoints de inventario.
+
+Las ventas locales anteriores se importan con su ID y cajero histórico, sin volver a descontar stock. La importación requiere administrador y es idempotente por venta/operación.
 
 ## Endpoints
 
-Todas las respuestas son JSON con `ok`, `data` o `error`.
+Todas las rutas excepto `/api/health` y `/api/payment-methods` requieren `Authorization: Bearer <Firebase ID token>`. Las respuestas tienen `{ "ok": true, "data": ... }` o `{ "ok": false, "error": { "code", "message" } }`.
 
-### `GET /api/health`
+| Método y ruta | Acceso | Uso |
+| --- | --- | --- |
+| `GET /api/health` | Público | Estado del servicio y esquema SQLite. |
+| `GET /api/payment-methods` | Público | Medios de pago académicos. |
+| `GET /api/session` | Cajero | UID verificado y permiso `isAdmin`. |
+| `GET /api/products` | Cajero | Catálogo activo central. Admin puede pedir `?includeInactive=true`. |
+| `GET /api/products/:id` | Cajero | Producto y existencias actuales. |
+| `GET /api/products/:id/stock` | Cajero | Stock y mínimo central. |
+| `POST /api/catalog/sync` | Admin | Sincroniza metadata de una lista de productos sin alterar existencias. |
+| `PATCH /api/products/:id` | Admin | Actualiza metadata y mínimo; no cambia stock. |
+| `GET /api/inventory/movements` | Cajero | Historial; admite `productId`, `from`, `to`. |
+| `GET /api/inventory/low-stock` | Cajero | Agotados y productos bajo su mínimo. |
+| `POST /api/inventory/movements` | Admin | Entrada, salida justificada o ajuste transaccional. Admite `requestId` para reintentos. |
+| `POST /api/charges` | Cajero | Valida precios y stock centrales; simula el cobro y guarda venta/stock. |
+| `GET /api/sales` | Cajero | Historial de todos los cajeros; admite fechas y detalles. |
+| `GET /api/sales/:id` | Cajero | Venta y detalle histórico. |
+| `GET /api/sales/summary` | Cajero | Totales, días, medios, cajeros, productos, categorías y stock. |
+| `POST /api/sales/import-local` | Admin | Importa ventas antiguas locales sin tocar stock. |
 
-```json
-{"ok":true,"service":"caja-registradora-api","mode":"simulation"}
+Ejemplo de cobro efectivo (los IDs y precios deben existir en el catálogo central):
+
+```http
+POST /api/charges
+Authorization: Bearer <firebase-id-token>
+Idempotency-Key: cashier-sale-2026-00000001
+Content-Type: application/json
 ```
-
-### `GET /api/payment-methods`
-
-Devuelve efectivo, tarjeta simulada y QR simulado.
-
-### `POST /api/charges`
-
-Requiere `Authorization: Bearer <Firebase ID token>` y `Idempotency-Key` (16–128 caracteres).
 
 ```json
 {
-  "method":"cash",
-  "amountReceivedCents":1200,
-  "items":[{"productId":"P1","name":"Leche","quantity":2,"unitPriceCents":450}]
+  "method": "cash",
+  "amountReceivedCents": 700,
+  "items": [{"productId":"PROD009","name":"Fideos spaghetti","quantity":2,"unitPriceCents":350}]
 }
 ```
 
-La API valida cantidades, precios, suma y efectivo recibido. Respuesta:
+Una respuesta aprobada incluye `centralized: true` y `stockUpdates`. En la misma transacción SQLite el servidor registra venta, detalle histórico, pago, descuento de stock y movimientos. Los rechazos no generan una venta ni descuentan existencias. Si no alcanza el stock, responde `409 INSUFFICIENT_STOCK`. Las claves de idempotencia se guardan junto a la operación; el mismo cajero y clave recuperan el resultado original, sin segundo descuento. Reutilizar una clave con otro contenido devuelve `409 IDEMPOTENCY_CONFLICT`.
 
-```json
-{"ok":true,"data":{"operationId":"UUID","status":"approved","method":"cash","totalCents":900,"amountReceivedCents":1200,"changeCents":300,"cashierUid":"firebase-uid","createdAt":"ISO-8601","simulated":false},"duplicate":false}
+Los códigos de barras, nombres, precios y existencias se consultan en el catálogo central. El precio del JSON del teléfono se compara con el precio central y no se utiliza como autoridad; un precio desactualizado devuelve `409 PRICE_CHANGED`.
+
+## Dos teléfonos en una Wi-Fi local
+
+1. Conecta la computadora y los dos teléfonos a la misma Wi-Fi.
+2. Obtén la IP local de la computadora con `ipconfig` y copia la dirección IPv4 de la interfaz Wi-Fi, por ejemplo `192.168.1.25`.
+3. Configura Firebase Admin y `ADMIN_UIDS`, inicia el backend y permite TCP entrante en el puerto 3000 en la red privada.
+4. En ambos teléfonos ejecuta la app apuntando a esa IP:
+
+```powershell
+flutter run --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_URL=http://192.168.1.25:3000 --dart-define=PAYMENTS_API_URL=http://192.168.1.25:3000
 ```
 
-Tarjeta/QR devuelven `approved` o `rejected` según la tasa simulada `SIMULATION_APPROVAL_RATE` (0–1; predeterminado 0.85). Repetir mismo usuario y clave devuelve el mismo resultado. El almacén local de idempotencia vive en `data/idempotency.json` y se excluye de Git. No es una pasarela ni un procesador financiero; la tasa y los importes son académicos.
+5. Inicia sesión en ambos con cuentas Firebase. En Inventario, una cuenta cuyo UID figure en `ADMIN_UIDS` debe pulsar **Sincronizar catálogo e historial local** una vez para publicar cambios locales y migrar ventas anteriores. Los 70 productos y el stock de demostración ya están en el servidor.
+6. Desde ambos teléfonos consulta el mismo producto. Registra una entrada desde el administrador, actualiza el otro teléfono, vende desde uno y verifica el stock, historial y resumen en el otro.
+
+El modo HTTP claro solo está habilitado en el manifest Android de **debug** para la red local. No uses esta API académica en una red pública. En una compilación release se requiere HTTPS y medidas operativas adicionales. No hay pasarela real: tarjeta y QR son simulados y no se reciben datos bancarios.
 
 ## Pruebas
 
 ```powershell
 npm test
 ```
+
+Las pruebas usan bases temporales separadas; verifican catálogo compartido, dos cajeros, ventas simultáneas de las últimas unidades, permisos Firebase, idempotencia tras reinicio, importación histórica e inicialización ficticia única.
