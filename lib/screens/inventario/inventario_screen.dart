@@ -106,6 +106,46 @@ class _InventarioScreenState extends State<InventarioScreen> {
       _productos.where((p) => p.pocasExistencias).toList(),
   };
 
+  Future<void> _inicializarStockDemo() async {
+    if (centralSyncEnabled && !_esAdmin) return;
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Inicializar stock de demostración'),
+        content: Text(
+          centralSyncEnabled
+              ? 'Enviará la solicitud al inventario central. Solo se asignará stock a productos demo sin stock ni movimientos previos. Esta operación no se puede repetir.'
+              : 'Asignará stock ficticio solo a productos demo en cero y sin movimientos. No cambia ventas ni existencias ya registradas. Esta operación puede repetirse sin duplicar movimientos.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Inicializar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmar != true || !mounted) return;
+    try {
+      final resultado = await _service.inicializarStockDemostracion();
+      await _cargar();
+      if (!mounted) return;
+      _mensaje(
+        resultado.yaInicializado
+            ? 'El stock demo central ya estaba inicializado; no se hicieron cambios.'
+            : 'Inicialización ${centralSyncEnabled ? 'central' : 'local'} completada: '
+                '${resultado.inicializados} productos, '
+                '${resultado.movimientosCreados} movimientos ficticios.',
+      );
+    } catch (error) {
+      if (mounted) _mensaje(error.toString(), error: true);
+    }
+  }
+
   Future<void> _movimiento(Producto producto, TipoAccionStock tipo) async {
     final request = await showDialog<_SolicitudStock>(
       context: context,
@@ -235,6 +275,26 @@ class _InventarioScreenState extends State<InventarioScreen> {
                     ),
                   ),
                 ],
+              ),
+            ),
+          if (!centralSyncEnabled || _esAdmin)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: _inicializarStockDemo,
+                  icon: Icon(
+                    centralSyncEnabled
+                        ? Icons.cloud_upload_outlined
+                        : Icons.inventory_2_outlined,
+                  ),
+                  label: Text(
+                    centralSyncEnabled
+                        ? 'Inicializar stock demo central'
+                        : 'Preparar stock demo local',
+                  ),
+                ),
               ),
             ),
           Expanded(

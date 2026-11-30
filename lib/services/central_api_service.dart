@@ -103,6 +103,11 @@ class CentralApiService {
     );
   }
 
+  Future<Map<String, dynamic>> inicializarInventarioDemo() async {
+    final body = await _send('POST', '/api/inventory/demo-initialize', body: const {});
+    return _data(body);
+  }
+
   Future<Producto> actualizarProducto(Producto product) async {
     final body = await _send(
       'PATCH',

@@ -25,6 +25,108 @@ class InventarioService {
 
   final Future<ResponsableInventario?> Function()? responsableProvider;
 
+  Future<ResultadoInicializacionDemo> inicializarStockDemostracion() async {
+    if (centralSyncEnabled) {
+      final result = await CentralApiService.instance.inicializarInventarioDemo();
+      return ResultadoInicializacionDemo(
+        inicializados: (result['stockInitialized'] as num).toInt(),
+        omitidos: (result['productsPreserved'] as num).toInt(),
+        movimientosCreados: (result['movementsCreated'] as num).toInt(),
+        productosCreados: (result['productsAdded'] as num).toInt(),
+        yaInicializado: result['alreadyInitialized'] == true,
+      );
+    }
+
+    final db = await DatabaseService.instance.database;
+    final actor = await _responsable();
+    const motivo = 'Stock ficticio de demostración v1';
+    return db.transaction((txn) async {
+      final products = await txn.query(
+        'productos',
+        columns: ['id', 'categoria', 'stock_actual', 'stock_minimo'],
+        where: 'es_demo = 1',
+        orderBy: 'id',
+      );
+      var inicializados = 0;
+      var omitidos = 0;
+      for (var index = 0; index < products.length; index++) {
+        final product = products[index];
+        final id = product['id'] as String;
+        final history = await txn.query(
+          'movimientos_inventario',
+          columns: ['id'],
+          where: 'producto_id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        final stock = (product['stock_actual'] as num).toInt();
+        if (stock != 0 || history.isNotEmpty) {
+          omitidos++;
+          continue;
+        }
+
+        final category = (product['categoria'] as String).toLowerCase();
+        final profile = _perfilStockDemo(category, index);
+        if (profile.$1 == 0) {
+          await txn.update(
+            'productos',
+            {'stock_minimo': profile.$2},
+            where: 'id = ? AND stock_actual = 0 AND stock_minimo = 0',
+            whereArgs: [id],
+          );
+          omitidos++;
+          continue;
+        }
+        final updated = await txn.update(
+          'productos',
+          {'stock_actual': profile.$1, 'stock_minimo': profile.$2},
+          where: 'id = ? AND stock_actual = 0 AND stock_minimo = 0',
+          whereArgs: [id],
+        );
+        if (updated != 1) {
+          omitidos++;
+          continue;
+        }
+        await _insertarMovimiento(
+          txn,
+          productoId: id,
+          tipo: 'entrada',
+          cantidad: profile.$1,
+          anterior: 0,
+          resultante: profile.$1,
+          actor: actor,
+          motivo: motivo,
+        );
+        await txn.rawUpdate(
+          'UPDATE movimientos_inventario SET es_demo = 1 WHERE id = last_insert_rowid()',
+        );
+        inicializados++;
+      }
+      return ResultadoInicializacionDemo(
+        inicializados: inicializados,
+        omitidos: omitidos,
+        movimientosCreados: inicializados,
+      );
+    });
+  }
+
+  (int, int) _perfilStockDemo(String categoria, int index) {
+    if ((index + 1) % 13 == 0) return (0, 4);
+    if ((index + 1) % 13 == 1) return (2, 5);
+    if ((index + 1) % 13 == 2) return (4, 6);
+    final base = switch (categoria) {
+      'abarrotes' => 16,
+      'bebidas' => 20,
+      'lácteos' || 'lacteos' => 10,
+      'snacks y galletas' => 12,
+      'limpieza' => 8,
+      'cuidado personal' => 7,
+      _ => 6,
+    };
+    final quantity = base + ((index * 7) % 11);
+    return (quantity, (quantity / 4).ceil());
+  }
+
   Future<List<Producto>> obtenerProductos({
     String? busqueda,
     bool incluirInactivos = true,
@@ -305,4 +407,20 @@ class InventarioService {
       'es_demo': 0,
     }, conflictAlgorithm: ConflictAlgorithm.abort);
   }
+}
+
+class ResultadoInicializacionDemo {
+  final int inicializados;
+  final int omitidos;
+  final int movimientosCreados;
+  final int productosCreados;
+  final bool yaInicializado;
+
+  const ResultadoInicializacionDemo({
+    required this.inicializados,
+    required this.omitidos,
+    this.movimientosCreados = 0,
+    this.productosCreados = 0,
+    this.yaInicializado = false,
+  });
 }
