@@ -8,6 +8,7 @@ const {
   productJson,
   saleJson,
 } = require('./central_database');
+const { validateRecognitionRequest } = require('./gemini_service');
 
 const METHODS = [
   { id: 'cash', name: 'Efectivo', simulated: false },
@@ -55,6 +56,7 @@ function createApp({
   legacyIdempotencyFile = null,
   adminUids,
   random = Math.random,
+  recognizeProducts = null,
 } = {}) {
   if (!Number.isFinite(approvalRate) || approvalRate < 0 || approvalRate > 1) {
     throw new Error('approvalRate debe estar entre 0 y 1.');
@@ -65,7 +67,7 @@ function createApp({
   const app = express();
   app.locals.centralDb = db;
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   const authenticate = async (req, res, next) => {
     try {
@@ -117,6 +119,21 @@ function createApp({
     });
   }, true));
 
+  app.post('/api/recognition/products', ...privateRoute(async (req, res) => {
+    const validation = validateRecognitionRequest(req.body);
+    if (!validation.value) {
+      return respondError(res, 400, 'INVALID_RECOGNITION_REQUEST', validation.error);
+    }
+    if (!recognizeProducts) {
+      return respondError(res, 503, 'GEMINI_UNAVAILABLE', 'El reconocimiento visual no está configurado en el servidor.');
+    }
+    try {
+      const result = await recognizeProducts(validation.value);
+      return res.json({ ok: true, data: result });
+    } catch (_) {
+      return respondError(res, 502, 'GEMINI_UPSTREAM_ERROR', 'No se pudo completar el reconocimiento visual.');
+    }
+  }));
   app.get('/api/products', ...privateRoute((req, res) => {
     const includeInactive = req.query.includeInactive === 'true' && admins.has(req.user.uid);
     const rows = db.prepare(`SELECT * FROM products ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY category COLLATE NOCASE, name COLLATE NOCASE`).all();

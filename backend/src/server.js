@@ -2,6 +2,7 @@ require('dotenv').config();
 const path = require('node:path');
 const fs = require('node:fs');
 const { createApp } = require('./app');
+const { createGeminiRecognizer } = require('./gemini_service');
 
 let verifyToken;
 try {
@@ -11,14 +12,14 @@ try {
   if (!process.env.GOOGLE_CLOUD_PROJECT || (!hasServiceAccountFile && !hasManagedCredentials)) {
     throw new Error('Faltan GOOGLE_CLOUD_PROJECT o credenciales Admin válidas.');
   }
-  const { initializeApp, cert, getApps } = require('firebase-admin/app');
+  const { initializeApp, cert, applicationDefault, getApps } = require('firebase-admin/app');
   const { getAuth } = require('firebase-admin/auth');
   if (getApps().length === 0) {
-    const serviceAccount = JSON.parse(
-      fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'),
-    );
+    const credential = hasServiceAccountFile
+      ? cert(JSON.parse(fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8')))
+      : applicationDefault();
     initializeApp({
-      credential: cert(serviceAccount),
+      credential,
       projectId: process.env.GOOGLE_CLOUD_PROJECT,
     });
   }
@@ -46,6 +47,10 @@ const app = createApp({
   databasePath,
   legacyIdempotencyFile,
   adminUids,
+  recognizeProducts: createGeminiRecognizer({
+    apiKey: process.env.GEMINI_API_KEY,
+    model: process.env.GEMINI_MODEL,
+  }),
 });
 const port = Number(process.env.PORT || 3000);
 app.listen(port, '0.0.0.0', () => console.log(`API central lista en el puerto ${port}; SQLite: ${databasePath}`));
