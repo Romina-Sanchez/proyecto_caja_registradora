@@ -76,3 +76,7 @@ ventas concurrentes e importación local. Las pruebas usan Firebase simulado y
 no sustituyen la comprobación con dos teléfonos físicos.
 Para validar la demo completa, el computador debe tener credenciales Admin
 válidas y `ADMIN_UIDS` debe contener el UID real de quien hará la sincronización.
+
+### Verificación de cuentas para dos teléfonos
+
+En Firebase Console abre Authentication > Users y copia el UID de la cuenta designada como administradora; configura ese UID en ADMIN_UIDS en el entorno del backend. Inicia sesión en los teléfonos con dos cuentas distintas. Comprueba http://<IP-LAN>:3000/api/health desde ambos. La pantalla de sesión del cliente/backend permite revisar si la cuenta que inició sesión tiene permiso de administración. No compartas la clave de servicio ni tokens.

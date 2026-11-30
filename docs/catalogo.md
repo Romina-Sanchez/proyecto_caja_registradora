@@ -23,3 +23,5 @@ La migración convierte `Snacks` en `Snacks y galletas` y separa `Bebidas y lác
 No había imágenes locales verificables en el proyecto y no se añadieron URL externas sin confirmar su origen y correspondencia. Por ello, 0 de los 120 productos iniciales tienen una imagen verificada y los 120 muestran el icono alternativo del catálogo. El formulario permite guardar una ruta local o URL, y las pantallas usan el icono alternativo si falta el recurso o falla la carga. El recuento y las reglas de fuentes están en [product_image_sources.md](product_image_sources.md).
 
 No se asignaron códigos de barras a los productos iniciales porque no había datos confiables que verificar.
+
+Los 70 registros demo tienen el campo de código de barras vacío. La lectura con ML Kit está disponible, pero el catálogo demo no podrá reconocer esos productos por barcode hasta incorporar códigos reales comprobados. No se generaron códigos ficticios.

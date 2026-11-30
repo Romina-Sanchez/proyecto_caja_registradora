@@ -2,10 +2,11 @@
 
 ## Estado
 
-- Productos demo activos en una instalación nueva: 70 (SQLite v4).
-- Fotografías verificadas e incorporadas: 0.
-- Productos pendientes de fotografía verificada: 70.
+- Productos demo activos en una instalación nueva: 70 (SQLite local v7; catálogo central versión 1).
+- Fotografías verificadas e incorporadas: 2.
+- Productos pendientes de fotografía verificada: 68.
 - Se intentó una consulta controlada a la API de Open Food Facts para Coca-Cola 500 ml; el servicio devolvió HTTP 503. No se repitió la solicitud por producto mientras el servicio estaba indisponible.
+- Revisión adicional (2026-11-30): Open Food Facts no estuvo disponible desde este entorno. Se verificaron dos imágenes con páginas y licencias de Wikimedia Commons; las demás permanecen sin foto para evitar asignaciones genéricas o de variante incorrecta.
 - Los códigos de barras y `imagenPath` existentes se conservan. La actualización no asigna códigos ni imágenes inventados.
 
 Las fotos que se incorporen deben coincidir con nombre, marca y presentación y contar con permiso compatible. Open Food Facts exige atribución y licencia CC BY-SA para las fotos aportadas, y advierte que no se reutilicen imágenes extraídas de Internet sin derechos compatibles. Además, la licencia de la foto no elimina los posibles derechos de terceros sobre marcas, logotipos y envases. Consulta la [guía oficial de licencias de imágenes](https://openfoodfacts.github.io/documentation/docs/Product-Opener/api/tutorial-uploading-photo-to-a-product/).
@@ -35,7 +36,7 @@ Las fotos que se incorporen deben coincidir con nombre, marca y presentación y 
 | Galletas de chocolate | Casino | paquete | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Galletas rellenas | Oreo | paquete | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Papas fritas | Lays | paquete | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
-| Chocolate con leche | Sublime | barra | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
+| Chocolate con leche | Sublime | barra | `PROD035_sublime_chocolate.jpg` | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Chocolate_sublime.jpeg), MiguelAlanCS | CC BY-SA 4.0 | Verificada; chocolate Sublime con leche y maní, Perú |
 | Detergente en polvo | Bolívar | 800 g | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Detergente en polvo | Ariel | 800 g | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Lavavajillas | Sapolio | 750 ml | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
@@ -50,7 +51,7 @@ Las fotos que se incorporen deben coincidir con nombre, marca y presentación y 
 | Gaseosa Pepsi regular | Pepsi | 500 ml | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Agua sin gas | Cielo | 625 ml | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Néctar de durazno | Pulp | 300 ml | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
-| Gaseosa Coca-Cola regular | Coca-Cola | 1.5 L | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
+| Gaseosa Coca-Cola regular | Coca-Cola | 1.5 L | `PROD054_coca_cola_15l.jpg` | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Bouteille_de_Coca-Cola_d'un_litre_cinq_002.jpg), Hydrel | CC BY-SA 3.0 | Verificada; botella marcada 1,5 L, envase comercial francés |
 | Gaseosa Inca Kola regular | Inca Kola | 1.5 L | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Jugo de naranja | Frugos | 1 L | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Leche UHT entera | Laive | 1 L | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
@@ -85,4 +86,6 @@ Las fotos que se incorporen deben coincidir con nombre, marca y presentación y 
 | Bolsa para basura | Rey | paquete 10 unidades | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 | Papel aluminio | Rey | rollo 7.5 m | — | Pendiente; consulta API devolvió 503 | — | Sin fotografía verificada |
 
-Las imágenes locales se guardarán en `assets/images/products/`, con la ruta en `imagenPath`; su carga no requiere Internet. Mientras no haya una foto comprobada, `ProductoImagen` mantiene el respaldo visual por categoría.
+Las imágenes locales están en `assets/images/products/`, con la ruta en `imagenPath`; su carga no requiere Internet. Ambas se redujeron a 960 px para móvil. La imagen de PROD035 se redistribuye bajo CC BY-SA 4.0 y la de PROD054 bajo CC BY-SA 3.0; se mantienen aquí autoría y enlace a licencia mediante sus páginas de fuente. Las 68 filas restantes conservan el respaldo visual por categoría.
+
+También se revisó el candidato [Inka Cola.jpg de Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Inka_Cola.jpg), con licencia CC BY-SA 4.0. La página lo identifica como una botella, pero no documenta tamaño/presentación que permita asociarla con seguridad al producto de 500 ml; por eso no se descargó ni se asignó al catálogo.

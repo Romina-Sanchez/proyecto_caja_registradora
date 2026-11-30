@@ -102,3 +102,13 @@ npm test
 ```
 
 Las pruebas usan bases temporales separadas; verifican catálogo compartido, dos cajeros, ventas simultáneas de las últimas unidades, permisos Firebase, idempotencia tras reinicio, importación histórica e inicialización ficticia única.
+
+### Reconocimiento Gemini sin clave en Flutter
+
+El endpoint POST /api/recognition/products exige un token Firebase verificado. El teléfono envía la foto (JPEG, PNG o WebP, hasta 3 MiB) y el catálogo al backend. La clave del proveedor solo se lee de GEMINI_API_KEY en backend/.env y nunca se incluye en Flutter. GEMINI_MODEL es opcional. Sin GEMINI_API_KEY, la API devuelve 503 GEMINI_UNAVAILABLE y el cliente permite seguir con búsqueda manual o códigos de barras. La foto enviada se procesa con Google Gemini. No registres payloads, claves ni tokens en logs.
+
+En Firebase Console > Authentication > Users identifica cuentas distintas para los dos cajeros; el UID autorizado debe estar en ADMIN_UIDS. Para compilar ambos teléfonos, usa la IPv4 actual de Wi-Fi:
+
+    flutter build apk --debug --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_URL=http://<IP-LAN>:3000 --dart-define=PAYMENTS_API_URL=http://<IP-LAN>:3000
+
+Con esta configuración GEMINI_API_URL toma CENTRAL_API_URL. Si usas el modo local en un teléfono físico, pasa GEMINI_API_URL con la misma IP LAN para el proxy de reconocimiento, sin activar CENTRAL_SYNC_ENABLED.
