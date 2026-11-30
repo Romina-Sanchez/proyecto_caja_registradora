@@ -412,8 +412,11 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
 
   String _mensajeHttp(String mensaje) {
     final lower = mensaje.toLowerCase();
+    if (lower.contains('no está configurado')) {
+      return 'Gemini no está configurado en el backend. Puedes buscar el producto manualmente.';
+    }
     if (lower.contains('api key') || lower.contains('api_key')) {
-      return 'La clave de Gemini no es válida. Revisa GEMINI_API_KEY.';
+      return 'El servidor no pudo autorizar la solicitud Gemini. Revisa su configuración.';
     }
     if (lower.contains('not found') || lower.contains('not supported')) {
       return 'El modelo de Gemini no está disponible para esta API key.';
