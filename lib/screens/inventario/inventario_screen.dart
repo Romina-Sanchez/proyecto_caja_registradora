@@ -3,7 +3,10 @@ import 'package:flutter/services.dart';
 
 import '../../models/movimiento_inventario.dart';
 import '../../models/producto.dart';
+import '../../services/catalogo_service.dart';
+import '../../services/central_api_service.dart';
 import '../../services/inventario_service.dart';
+import '../../services/ventas_service.dart';
 
 enum FiltroStock { todos, agotados, pocasExistencias }
 
@@ -23,11 +26,14 @@ class _InventarioScreenState extends State<InventarioScreen> {
   bool _cargando = true;
   String? _error;
   FiltroStock _filtro = FiltroStock.todos;
+  bool _esAdmin = false;
+  bool _sincronizando = false;
 
   @override
   void initState() {
     super.initState();
     _cargar();
+    if (centralSyncEnabled) _cargarPermisos();
   }
 
   @override
@@ -48,9 +54,48 @@ class _InventarioScreenState extends State<InventarioScreen> {
       );
       if (mounted) setState(() => _productos = productos);
     } catch (_) {
-      if (mounted) setState(() => _error = 'No se pudo consultar SQLite.');
+      if (mounted) {
+        setState(
+          () => _error = centralSyncEnabled
+              ? 'No se pudo consultar el inventario central. Revisa la conexión con el servidor.'
+              : 'No se pudo consultar SQLite.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _cargando = false);
+    }
+  }
+
+  Future<void> _cargarPermisos() async {
+    try {
+      final session = await CentralApiService.instance.obtenerSesion();
+      if (mounted) setState(() => _esAdmin = session['isAdmin'] == true);
+    } catch (_) {
+      if (mounted) setState(() => _esAdmin = false);
+    }
+  }
+
+  Future<void> _sincronizarCentral() async {
+    if (!centralSyncEnabled || !_esAdmin || _sincronizando) return;
+    setState(() => _sincronizando = true);
+    final sales = VentasService();
+    try {
+      final products = await CatalogoService.obtenerProductosLocales(
+        incluirInactivos: true,
+      );
+      await CentralApiService.instance.sincronizarCatalogo(products);
+      final (imported, skipped) = await sales.importarHistorialLocalCentral();
+      await _cargar();
+      if (mounted) {
+        _mensaje(
+          'Catálogo sincronizado. Ventas históricas importadas: $imported; ya existentes: $skipped.',
+        );
+      }
+    } catch (error) {
+      if (mounted) _mensaje(error.toString(), error: true);
+    } finally {
+      sales.close();
+      if (mounted) setState(() => _sincronizando = false);
     }
   }
 
@@ -130,7 +175,22 @@ class _InventarioScreenState extends State<InventarioScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Inventario')),
+      appBar: AppBar(
+        title: const Text('Inventario'),
+        actions: [
+          if (centralSyncEnabled && _esAdmin)
+            IconButton(
+              tooltip: 'Sincronizar catálogo e historial local',
+              onPressed: _sincronizando ? null : _sincronizarCentral,
+              icon: _sincronizando
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_sync_outlined),
+            ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -157,6 +217,26 @@ class _InventarioScreenState extends State<InventarioScreen> {
               ],
             ),
           ),
+          if (centralSyncEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.cloud_done_outlined,
+                    size: 18,
+                    color: colors.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _esAdmin ? 'Inventario central · administrador' : 'Inventario central · consulta; los cambios requieren administrador',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: _cargando
                 ? const Center(child: CircularProgressIndicator())
@@ -216,25 +296,28 @@ class _InventarioScreenState extends State<InventarioScreen> {
                                             ),
                                       ),
                                     ),
-                                    PopupMenuButton<TipoAccionStock>(
-                                      tooltip: 'Movimiento de stock',
-                                      onSelected: (value) =>
-                                          _movimiento(product, value),
-                                      itemBuilder: (_) => const [
-                                        PopupMenuItem(
-                                          value: TipoAccionStock.entrada,
-                                          child: Text('Entrada de mercadería'),
-                                        ),
-                                        PopupMenuItem(
-                                          value: TipoAccionStock.salida,
-                                          child: Text('Salida justificada'),
-                                        ),
-                                        PopupMenuItem(
-                                          value: TipoAccionStock.ajuste,
-                                          child: Text('Ajustar existencias'),
-                                        ),
-                                      ],
-                                    ),
+                                    if (!centralSyncEnabled || _esAdmin)
+                                      PopupMenuButton<TipoAccionStock>(
+                                        tooltip: 'Movimiento de stock',
+                                        onSelected: (value) =>
+                                            _movimiento(product, value),
+                                        itemBuilder: (_) => const [
+                                          PopupMenuItem(
+                                            value: TipoAccionStock.entrada,
+                                            child: Text(
+                                              'Entrada de mercadería',
+                                            ),
+                                          ),
+                                          PopupMenuItem(
+                                            value: TipoAccionStock.salida,
+                                            child: Text('Salida justificada'),
+                                          ),
+                                          PopupMenuItem(
+                                            value: TipoAccionStock.ajuste,
+                                            child: Text('Ajustar existencias'),
+                                          ),
+                                        ],
+                                      ),
                                   ],
                                 ),
                                 Text(
@@ -268,11 +351,12 @@ class _InventarioScreenState extends State<InventarioScreen> {
                                 ),
                                 Row(
                                   children: [
-                                    TextButton.icon(
-                                      onPressed: () => _editarMinimo(product),
-                                      icon: const Icon(Icons.tune),
-                                      label: const Text('Mínimo'),
-                                    ),
+                                    if (!centralSyncEnabled || _esAdmin)
+                                      TextButton.icon(
+                                        onPressed: () => _editarMinimo(product),
+                                        icon: const Icon(Icons.tune),
+                                        label: const Text('Mínimo'),
+                                      ),
                                     const Spacer(),
                                     TextButton.icon(
                                       onPressed: () => _historial(product),

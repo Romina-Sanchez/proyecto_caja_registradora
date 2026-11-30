@@ -197,6 +197,12 @@ class _ResumenVentasScreenState extends State<ResumenVentasScreen> {
                   valor: (d) => d.importeCentimos,
                   texto: (d) => '${_dinero(d.importeCentimos)} · ${d.cantidad}',
                 ),
+                _lista(
+                  theme,
+                  'Ventas por cajero',
+                  summary.porCajero,
+                  (d) => '${d.cantidad} ventas · ${_dinero(d.importeCentimos)}',
+                ),
                 _barras(
                   theme,
                   'Unidades vendidas por categoría',
