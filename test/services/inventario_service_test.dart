@@ -154,6 +154,48 @@ void main() {
     },
   );
 
+  test('stock demo es idempotente y conserva productos con datos previos', () async {
+    await db.insert('productos', {
+      'id': 'demo-1',
+      'nombre': 'Bebida demo',
+      'precio_centimos': 321,
+      'categoria': 'Bebidas',
+      'es_demo': 1,
+    });
+    await db.insert('productos', {
+      'id': 'demo-2',
+      'nombre': 'Arroz demo',
+      'precio_centimos': 654,
+      'categoria': 'Abarrotes',
+      'es_demo': 1,
+      'stock_actual': 9,
+      'stock_minimo': 2,
+    });
+    final service = InventarioService(responsableProvider: () async => actor);
+
+    final first = await service.inicializarStockDemostracion();
+    final second = await service.inicializarStockDemostracion();
+    final demo = await db.query('productos', where: 'id = ?', whereArgs: ['demo-1']);
+    final existing = await db.query('productos', where: 'id = ?', whereArgs: ['demo-2']);
+    final movements = await db.query(
+      'movimientos_inventario',
+      where: 'producto_id = ?',
+      whereArgs: ['demo-1'],
+    );
+
+    expect(first.inicializados, 1);
+    expect(second.inicializados, 0);
+    expect(demo.single['stock_actual'], greaterThan(0));
+    expect(demo.single['stock_minimo'], greaterThan(0));
+    expect(demo.single['precio_centimos'], 321);
+    expect(movements, hasLength(1));
+    expect(movements.single['es_demo'], 1);
+    expect(movements.single['motivo'], 'Stock ficticio de demostración v1');
+    expect(existing.single['stock_actual'], 9);
+    expect(existing.single['stock_minimo'], 2);
+    expect(existing.single['precio_centimos'], 654);
+  });
+
   test(
     'carrito serializa solicitudes y no supera stock ni agrega agotados',
     () async {
