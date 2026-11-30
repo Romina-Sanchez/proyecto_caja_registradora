@@ -27,20 +27,21 @@ permite buscar, ver agotados o con pocas existencias, actualizar el mínimo,
 registrar entradas, registrar salidas con motivo, ajustar el conteo y revisar
 el historial. Los valores de demostración no se marcan como existencias reales.
 
-Antes de añadir o aumentar una cantidad en el carrito, el servicio consulta el
-producto activo y el stock de SQLite. Las cantidades se procesan en serie para
-evitar que dos eventos simultáneos sobrepasen el disponible. Reducir o quitar
-del carrito no requiere stock.
+En modo local, el carrito consulta el producto activo y el stock de SQLite. En
+modo central, catálogo y saldo se consultan al backend; el servidor vuelve a
+validar precio y existencias al cobrar y es la fuente de verdad. El saldo de
+SQLite del teléfono centralizado solo sirve como instantánea y no autoriza una
+venta. Reducir o quitar del carrito no requiere stock.
 
 ## Venta y descuento
 
-Solo una respuesta aprobada de la API permite registrar una venta. En una única
-transacción SQLite se vuelven a validar los productos y cantidades; se guardan
-la venta, detalles históricos, pago, decrementos de stock y movimientos
-`salida_venta`. Si el stock no alcanza o cambia durante la transacción, todo el
-registro local se revierte y el carrito se conserva. La operación ya guardada
-se detecta por su identificador antes de modificar existencias, evitando un
-segundo descuento ante un reintento idempotente.
+Solo una respuesta aprobada de la API permite registrar una venta. En modo
+local, la app valida y persiste venta, detalles, pago, decremento y movimiento
+en una transacción SQLite local. En modo central, el backend valida precio y
+stock y persiste esos datos en su transacción SQLite; la app guarda una
+instantánea para el comprobante, pero no la usa como autoridad. La clave de
+idempotencia del backend evita un segundo descuento en reintentos y su
+transacción impide stock negativo ante ventas simultáneas.
 
 Un rechazo, error de conexión o respuesta inválida no modifica SQLite ni el
 stock. Si la API aprueba pero SQLite no puede completar el registro, el cobro
@@ -49,7 +50,7 @@ pagos no fue modificado.
 
 ## Resumen
 
-El resumen consulta ventas y detalles persistidos localmente. Ofrece Hoy,
+En modo local el resumen consulta ventas y detalles de SQLite del teléfono; en modo central los consulta en el backend para incluir a todos los cajeros. Ofrece Hoy,
 Ayer, Últimos 7 días, Este mes y rango personalizado; calcula total, número de
 ventas, promedio y unidades. También presenta distribución por medio de pago,
 ventas diarias, productos más vendidos, unidades por categoría, productos con
@@ -72,6 +73,7 @@ consultar SQLite; las ventas no se envían a un servicio de analítica externo.
 5. Abre Resumen de ventas, cambia fechas y actualiza después de una nueva
    venta. El resumen debe incluir solo ventas aprobadas guardadas en SQLite.
 
-La aplicación no inventa stock inicial. Para vender productos en una base
-existente, primero se debe hacer el conteo físico y registrar la entrada o
-ajuste correspondiente.
+La inicialización demo local o central no es un conteo físico ni representa
+existencias reales. En modo central, la ejecuta una sola vez un administrador
+desde Inventario y el backend impide repetirla. En una operación real, primero
+se debe hacer el conteo físico y registrar la entrada o ajuste correspondiente.

@@ -28,7 +28,7 @@ La API escucha en `0.0.0.0` para aceptar equipos de la misma red local. `GET /ap
 
 ## Catálogo y stock inicial de demostración
 
-Al crear la base, el servidor incorpora exactamente los 70 IDs de demostración existentes. Las cantidades son ficticias, variadas, tienen mínimo 5 y quedan marcadas con `demo=true`; los movimientos iniciales también quedan marcados como demostración. Hay productos agotados, bajos y disponibles. La bandera `settings.demo_inventory_v1` hace que esta carga ocurra una sola vez. Reiniciar el backend conserva productos, existencias y movimientos. Las ejecuciones posteriores no cambian stock ya registrado.
+El servidor arranca con la base central vacía si aún no existe. Un administrador autenticado debe usar Inicializar stock demo central en Inventario, operación que llama POST /api/inventory/demo-initialize. La API inserta los 70 IDs conocidos con cantidades ficticias variadas, mínimos 5 y movimientos is_demo=1. Si el catálogo demo ya fue sincronizado, solo inicializa productos con identidad demo coincidente, stock cero y ningún movimiento; conserva stock, mínimos no predeterminados, movimientos y ventas previos. La marca transaccional settings.demo_inventory_v1 hace la operación de una sola ejecución y coordina solicitudes simultáneas. La API devuelve cantidades agregadas de productos añadidos, stock inicializado, movimientos creados y productos conservados. Reiniciar el backend no inicializa ni modifica el inventario.
 
 El administrador puede usar **Sincronizar catálogo e historial local** desde Inventario. Sincroniza metadata del SQLite del teléfono (incluidos productos manuales) y migra ventas locales anteriores. La sincronización conserva IDs y stock central: nunca envía el stock local como valor autoritativo. En conflictos de metadata, gana el último envío autorizado del administrador; el ajuste de existencias solo se realiza con los endpoints de inventario.
 
@@ -50,6 +50,7 @@ Todas las rutas excepto `/api/health` y `/api/payment-methods` requieren `Author
 | `PATCH /api/products/:id` | Admin | Actualiza metadata y mínimo; no cambia stock. |
 | `GET /api/inventory/movements` | Cajero | Historial; admite `productId`, `from`, `to`. |
 | `GET /api/inventory/low-stock` | Cajero | Agotados y productos bajo su mínimo. |
+| `POST /api/inventory/demo-initialize` | Admin | Inicializa una sola vez las existencias ficticias centrales; no se ejecuta al iniciar el servidor. |
 | `POST /api/inventory/movements` | Admin | Entrada, salida justificada o ajuste transaccional. Admite `requestId` para reintentos. |
 | `POST /api/charges` | Cajero | Valida precios y stock centrales; simula el cobro y guarda venta/stock. |
 | `GET /api/sales` | Cajero | Historial de todos los cajeros; admite fechas y detalles. |
@@ -89,7 +90,7 @@ Los códigos de barras, nombres, precios y existencias se consultan en el catál
 flutter run --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_URL=http://192.168.1.25:3000 --dart-define=PAYMENTS_API_URL=http://192.168.1.25:3000
 ```
 
-5. Inicia sesión en ambos con cuentas Firebase. En Inventario, una cuenta cuyo UID figure en `ADMIN_UIDS` debe pulsar **Sincronizar catálogo e historial local** una vez para publicar cambios locales y migrar ventas anteriores. Los 70 productos y el stock de demostración ya están en el servidor.
+5. Inicia sesión en ambos con cuentas Firebase. En el teléfono administrador, abre Inventario y pulsa Inicializar stock demo central una vez. Esta operación crea el catálogo demo y el stock central. Usa Sincronizar catálogo e historial local solo para publicar productos locales adicionales e importar ventas antiguas.
 6. Desde ambos teléfonos consulta el mismo producto. Registra una entrada desde el administrador, actualiza el otro teléfono, vende desde uno y verifica el stock, historial y resumen en el otro.
 
 El modo HTTP claro solo está habilitado en el manifest Android de **debug** para la red local. No uses esta API académica en una red pública. En una compilación release se requiere HTTPS y medidas operativas adicionales. No hay pasarela real: tarjeta y QR son simulados y no se reciben datos bancarios.

@@ -32,12 +32,9 @@ operación y sin descontar stock de nuevo. No se inventan ventas históricas.
 
 ## Stock de demostración
 
-En una base central nueva se cargan los 70 IDs de demostración con cantidades
-ficticias variadas, stock mínimo 5 y movimientos iniciales marcados
-`demo=true`. Una marca persistente de inicialización evita duplicar esas
-cantidades o movimientos en reinicios. Productos que ya existían en la base
-central no reciben cambios de existencias silenciosos. El administrador puede
-ajustar luego el stock central.
+La base central no se inicializa al arrancar el backend. Una persona administradora autenticada ejecuta Inicializar stock demo central en Inventario; Flutter llama POST /api/inventory/demo-initialize y el backend vuelve a verificar el UID contra ADMIN_UIDS. La operación usa BEGIN IMMEDIATE y comprueba dentro de ella la marca persistente demo_inventory_v1, así que las solicitudes simultáneas solo realizan una inicialización.
+
+La operación incorpora los 70 IDs demo con cantidades ficticias variadas, mínimos 5 y movimientos is_demo=1. Si un producto demo ya existe, solo inicializa su stock cuando coincide su identidad, su saldo es cero y no tiene movimientos. Conserva saldos y mínimos ya establecidos, productos editados, movimientos y ventas históricos. Un error SQLite revierte la operación entera. La respuesta indica si ya estaba inicializado y cuántos productos se agregaron, stocks se inicializaron, movimientos se crearon y productos se conservaron. La versión local conserva su acción de stock demo en SQLite.
 
 El archivo `backend/src/demo_catalog.json` documenta las cantidades y datos
 iniciales. Las ventas reales registradas durante la demostración no se marcan
@@ -59,7 +56,9 @@ flutter run --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_UR
 ```
 
 5. Inicia sesión en ambos teléfonos. En uno con UID administrador abre
-   Inventario y pulsa sincronizar catálogo e historial local.
+   Inventario y pulsa Inicializar stock demo central una vez. Para publicar
+   productos locales adicionales o ventas antiguas, usa después Sincronizar
+   catálogo e historial local.
 6. Consulta el mismo producto en los dos, registra movimientos desde el
    administrador y realiza ventas. Usa actualizar en Inventario, Productos,
    Historial o Resumen para consultar los cambios del otro teléfono.
@@ -70,8 +69,10 @@ producción se necesitaría HTTPS y controles operativos.
 
 ## Pruebas y límites
 
-`backend/npm test` ejecuta pruebas de clientes/cajeros simulados sobre la misma
-SQLite, ventas concurrentes, permisos, reinicio, idempotencia, stock demo e
-importación local. Las pruebas no usan Firebase real ni dos teléfonos físicos.
+`npm test --prefix backend` comprueba que el arranque no inicializa stock,
+primera y segunda inicialización explícitas, permisos, conservación de stock y
+movimientos/ventas, solicitudes simultáneas, rollback ante error SQLite,
+ventas concurrentes e importación local. Las pruebas usan Firebase simulado y
+no sustituyen la comprobación con dos teléfonos físicos.
 Para validar la demo completa, el computador debe tener credenciales Admin
 válidas y `ADMIN_UIDS` debe contener el UID real de quien hará la sincronización.
