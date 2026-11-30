@@ -1,4 +1,5 @@
 import '../models/resumen_ventas.dart';
+import 'central_api_service.dart';
 import 'database_service.dart';
 
 class ResumenVentasService {
@@ -6,6 +7,13 @@ class ResumenVentasService {
     required DateTime desde,
     required DateTime hasta,
   }) async {
+    if (centralSyncEnabled) {
+      final remote = await CentralApiService.instance.obtenerResumen(
+        desde: desde,
+        hasta: hasta,
+      );
+      return _desdeCentral(remote);
+    }
     final db = await DatabaseService.instance.database;
     final inicio = DateTime(
       desde.year,
@@ -35,6 +43,12 @@ class ResumenVentasService {
       SELECT medio_pago AS etiqueta, COUNT(*) AS cantidad,
              SUM(total_centimos) AS importe
       FROM ventas WHERE $whereVentas GROUP BY medio_pago
+      ORDER BY importe DESC
+    ''', args);
+    final cajeros = await db.rawQuery('''
+      SELECT COALESCE(cajero_nombre, cajero_uid) AS etiqueta,
+             COUNT(*) AS cantidad, SUM(total_centimos) AS importe
+      FROM ventas WHERE $whereVentas GROUP BY cajero_uid,cajero_nombre
       ORDER BY importe DESC
     ''', args);
     final productos = await db.rawQuery('''
@@ -108,6 +122,7 @@ class ResumenVentasService {
       ventasCompletadas: (totalRow['ventas'] as num).toInt(),
       unidadesVendidas: (unidades.single['unidades'] as num).toInt(),
       porMedioPago: metodos.map(_dato).toList(),
+      porCajero: cajeros.map(_dato).toList(),
       productosMasVendidos: productos.map(_dato).toList(),
       evolucionDiaria: diaria,
       unidadesPorCategoria: categorias.map(_dato).toList(),
@@ -122,6 +137,59 @@ class ResumenVentasService {
             ),
           )
           .toList(),
+    );
+  }
+
+  ResumenVentas _desdeCentral(Map<String, dynamic> row) {
+    List<DatoResumen> mapDatos(
+      dynamic raw,
+      String label,
+      String count,
+      String total,
+    ) => (raw as List<dynamic>).map((value) {
+      final item = value as Map<String, dynamic>;
+      return DatoResumen(
+        etiqueta: item[label] as String,
+        cantidad: (item[count] as num?)?.toInt() ?? 0,
+        importeCentimos: (item[total] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
+    final lowStock = (row['lowStock'] as List<dynamic>).map((raw) {
+      final item = raw as Map<String, dynamic>;
+      final stock = (item['stock'] as num).toInt();
+      return EstadoStockResumen(
+        nombre: item['name'] as String,
+        stockActual: stock,
+        stockMinimo: (item['minimumStock'] as num).toInt(),
+        agotado: stock == 0,
+      );
+    }).toList();
+    return ResumenVentas(
+      totalCentimos: (row['totalCents'] as num).toInt(),
+      ventasCompletadas: (row['salesCount'] as num).toInt(),
+      unidadesVendidas: (row['units'] as num).toInt(),
+      porMedioPago: mapDatos(row['byMethod'], 'label', 'count', 'total_cents'),
+      porCajero: mapDatos(row['byCashier'], 'name', 'count', 'total_cents'),
+      productosMasVendidos: mapDatos(
+        row['topProducts'],
+        'name',
+        'units',
+        'total_cents',
+      ),
+      evolucionDiaria: mapDatos(row['daily'], 'date', 'count', 'total_cents'),
+      unidadesPorCategoria: mapDatos(
+        row['byCategory'],
+        'label',
+        'units',
+        'total_cents',
+      ),
+      movimientosPorProducto: mapDatos(
+        row['inventoryMovements'],
+        'name',
+        'count',
+        'units',
+      ),
+      stockBajo: lowStock,
     );
   }
 

@@ -1,10 +1,31 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../models/producto.dart';
+import 'central_api_service.dart';
 import 'database_service.dart';
 
 class CatalogoService {
   static Future<List<Producto>> obtenerProductos({
+    String? categoria,
+    bool incluirInactivos = false,
+  }) async {
+    if (centralSyncEnabled) {
+      final productos = await CentralApiService.instance.obtenerProductos(
+        incluirInactivos: incluirInactivos,
+      );
+      await _actualizarCache(productos);
+      final filtrados = categoria == null || categoria == 'Todas'
+          ? productos
+          : productos.where((p) => p.categoria == categoria).toList();
+      return filtrados;
+    }
+    return obtenerProductosLocales(
+      categoria: categoria,
+      incluirInactivos: incluirInactivos,
+    );
+  }
+
+  static Future<List<Producto>> obtenerProductosLocales({
     String? categoria,
     bool incluirInactivos = false,
   }) async {
@@ -33,6 +54,12 @@ class CatalogoService {
   }
 
   static Future<List<String>> obtenerCategorias() async {
+    if (centralSyncEnabled) {
+      final productos = await CentralApiService.instance.obtenerProductos();
+      await _actualizarCache(productos);
+      return productos.map((p) => p.categoria).toSet().toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    }
     final db = await DatabaseService.instance.database;
 
     final registros = await db.rawQuery('''
@@ -46,6 +73,20 @@ class CatalogoService {
   }
 
   static Future<List<Producto>> buscar(String texto) async {
+    if (centralSyncEnabled) {
+      final productos = await CentralApiService.instance.obtenerProductos();
+      await _actualizarCache(productos);
+      final termino = texto.trim().toLowerCase();
+      return productos
+          .where(
+            (p) =>
+                p.nombreCompleto.toLowerCase().contains(termino) ||
+                p.categoria.toLowerCase().contains(termino) ||
+                p.presentacion.toLowerCase().contains(termino) ||
+                (p.codigoBarras ?? '').contains(termino),
+          )
+          .toList();
+    }
     final db = await DatabaseService.instance.database;
     final termino = '%${texto.trim()}%';
 
@@ -68,6 +109,11 @@ class CatalogoService {
   }
 
   static Future<Producto?> obtenerPorId(String id) async {
+    if (centralSyncEnabled) {
+      final product = await CentralApiService.instance.obtenerProducto(id);
+      if (product != null) await _actualizarCache([product]);
+      return product;
+    }
     final db = await DatabaseService.instance.database;
 
     final registros = await db.query(
@@ -82,6 +128,14 @@ class CatalogoService {
   }
 
   static Future<Producto?> obtenerActivoPorId(String id) async {
+    if (centralSyncEnabled) {
+      final product = await CentralApiService.instance.obtenerProducto(id);
+      if (product != null && product.activo) {
+        await _actualizarCache([product]);
+        return product;
+      }
+      return null;
+    }
     final db = await DatabaseService.instance.database;
     final registros = await db.query(
       'productos',
@@ -94,6 +148,14 @@ class CatalogoService {
   }
 
   static Future<Producto?> obtenerPorCodigoBarras(String codigo) async {
+    if (centralSyncEnabled) {
+      final products = await CentralApiService.instance.obtenerProductos();
+      await _actualizarCache(products);
+      for (final product in products) {
+        if (product.codigoBarras == codigo) return product;
+      }
+      return null;
+    }
     final db = await DatabaseService.instance.database;
 
     final registros = await db.query(
@@ -107,10 +169,27 @@ class CatalogoService {
     return Producto.fromMap(registros.first);
   }
 
+  static Future<void> guardarInstantaneaCentral(Producto producto) =>
+      _actualizarCache([producto]);
+
   static Future<void> insertarProducto(Producto producto) async {
     final db = await DatabaseService.instance.database;
     final datos = producto.toMap()..['stock_actual'] = 0;
 
+    final existente = await db.query(
+      'productos',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [producto.id],
+      limit: 1,
+    );
+    if (existente.isNotEmpty) {
+      throw StateError('Ya existe un producto con el ID ${producto.id}.');
+    }
+
+    if (centralSyncEnabled) {
+      await CentralApiService.instance.sincronizarCatalogo([producto]);
+    }
     await db.insert(
       'productos',
       datos,
@@ -121,6 +200,13 @@ class CatalogoService {
   static Future<void> actualizarProducto(Producto producto) async {
     final db = await DatabaseService.instance.database;
     final datos = producto.toMap()..remove('stock_actual');
+
+    if (centralSyncEnabled) {
+      final central = await CentralApiService.instance.actualizarProducto(
+        producto,
+      );
+      datos['stock_minimo'] = central.stockMinimo;
+    }
 
     final filas = await db.update(
       'productos',
@@ -137,6 +223,26 @@ class CatalogoService {
   static Future<void> desactivarProducto(String id) async {
     final db = await DatabaseService.instance.database;
 
+    if (centralSyncEnabled) {
+      final product = await CentralApiService.instance.obtenerProducto(id);
+      if (product == null) return;
+      await CentralApiService.instance.actualizarProducto(
+        Producto(
+          id: product.id,
+          nombre: product.nombre,
+          precioCentimos: product.precioCentimos,
+          categoria: product.categoria,
+          codigoBarras: product.codigoBarras,
+          marca: product.marca,
+          presentacion: product.presentacion,
+          imagenPath: product.imagenPath,
+          activo: false,
+          stockActual: product.stockActual,
+          stockMinimo: product.stockMinimo,
+        ),
+      );
+    }
+
     await db.update(
       'productos',
       {'activo': 0},
@@ -146,9 +252,45 @@ class CatalogoService {
   }
 
   static Future<void> eliminarProducto(String id) async {
+    if (centralSyncEnabled) {
+      throw StateError(
+        'El catálogo central no permite borrar productos; retíralos para conservar el historial.',
+      );
+    }
     final db = await DatabaseService.instance.database;
 
     await db.delete('productos', where: 'id = ?', whereArgs: [id]);
+  }
+
+  static Future<void> _actualizarCache(List<Producto> productos) async {
+    if (productos.isEmpty) return;
+    final db = await DatabaseService.instance.database;
+    await db.transaction((txn) async {
+      for (final product in productos) {
+        final data = product.toMap();
+        final changed = await txn.update(
+          'productos',
+          data..remove('stock_actual'),
+          where: 'id = ?',
+          whereArgs: [product.id],
+        );
+        if (changed == 0) {
+          await txn.insert(
+            'productos',
+            product.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        } else {
+          // Stock es una instantánea remota; se actualiza tras la metadata.
+          await txn.update(
+            'productos',
+            {'stock_actual': product.stockActual},
+            where: 'id = ?',
+            whereArgs: [product.id],
+          );
+        }
+      }
+    });
   }
 
   // Compatibilidad temporal con el escáner actual.

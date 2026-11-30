@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import '../models/movimiento_inventario.dart';
 import '../models/producto.dart';
 import 'catalogo_service.dart';
+import 'central_api_service.dart';
 import 'database_service.dart';
 
 class ResponsableInventario {
@@ -73,6 +74,17 @@ class InventarioService {
     if (nuevoStock < 0) {
       throw const InventarioException('El stock no puede ser negativo.');
     }
+    if (centralSyncEnabled) {
+      final (product, _) = await CentralApiService.instance.registrarMovimiento(
+        productoId: productoId,
+        tipo: 'adjustment',
+        cantidad: nuevoStock,
+        motivo: motivo,
+        requestId: _requestId(),
+      );
+      await CatalogoService.guardarInstantaneaCentral(product);
+      return product;
+    }
     final db = await DatabaseService.instance.database;
     final actor = await _responsable();
     return db.transaction((txn) async {
@@ -129,6 +141,17 @@ class InventarioService {
     if (tipo != 'entrada' && motivo.trim().isEmpty) {
       throw const InventarioException('Indica el motivo del movimiento.');
     }
+    if (centralSyncEnabled) {
+      final (product, _) = await CentralApiService.instance.registrarMovimiento(
+        productoId: productoId,
+        tipo: tipo == 'entrada' ? 'entry' : 'manual_exit',
+        cantidad: cantidad,
+        motivo: motivo,
+        requestId: _requestId(),
+      );
+      await CatalogoService.guardarInstantaneaCentral(product);
+      return product;
+    }
     final db = await DatabaseService.instance.database;
     final actor = await _responsable();
     return db.transaction((txn) async {
@@ -180,6 +203,31 @@ class InventarioService {
     if (stockMinimo < 0) {
       throw const InventarioException('El mínimo no puede ser negativo.');
     }
+    if (centralSyncEnabled) {
+      final product = await CentralApiService.instance.obtenerProducto(
+        productoId,
+      );
+      if (product == null) {
+        throw const InventarioException('No se encontró el producto.');
+      }
+      final actualizado = await CentralApiService.instance.actualizarProducto(
+        Producto(
+          id: product.id,
+          nombre: product.nombre,
+          precioCentimos: product.precioCentimos,
+          categoria: product.categoria,
+          codigoBarras: product.codigoBarras,
+          marca: product.marca,
+          presentacion: product.presentacion,
+          imagenPath: product.imagenPath,
+          activo: product.activo,
+          stockActual: product.stockActual,
+          stockMinimo: stockMinimo,
+        ),
+      );
+      await CatalogoService.guardarInstantaneaCentral(actualizado);
+      return;
+    }
     final db = await DatabaseService.instance.database;
     final cambios = await db.update(
       'productos',
@@ -195,6 +243,11 @@ class InventarioService {
   Future<List<MovimientoInventario>> obtenerMovimientos(
     String productoId,
   ) async {
+    if (centralSyncEnabled) {
+      return CentralApiService.instance.obtenerMovimientos(
+        productoId: productoId,
+      );
+    }
     final db = await DatabaseService.instance.database;
     final rows = await db.query(
       'movimientos_inventario',
@@ -204,6 +257,9 @@ class InventarioService {
     );
     return rows.map(MovimientoInventario.fromMap).toList();
   }
+
+  String _requestId() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${DateTime.now().millisecondsSinceEpoch}';
 
   Future<ResponsableInventario> _responsable() async {
     final provided = responsableProvider;

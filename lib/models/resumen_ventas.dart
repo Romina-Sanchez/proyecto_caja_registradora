@@ -27,6 +27,7 @@ class ResumenVentas {
   final int ventasCompletadas;
   final int unidadesVendidas;
   final List<DatoResumen> porMedioPago;
+  final List<DatoResumen> porCajero;
   final List<DatoResumen> productosMasVendidos;
   final List<DatoResumen> evolucionDiaria;
   final List<DatoResumen> unidadesPorCategoria;
@@ -38,6 +39,7 @@ class ResumenVentas {
     required this.ventasCompletadas,
     required this.unidadesVendidas,
     required this.porMedioPago,
+    required this.porCajero,
     required this.productosMasVendidos,
     required this.evolucionDiaria,
     required this.unidadesPorCategoria,

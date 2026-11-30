@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/item_compra.dart';
 import '../models/venta.dart';
+import 'central_api_service.dart';
 import 'database_service.dart';
 
 const paymentsApiUrl = String.fromEnvironment(
@@ -53,6 +54,8 @@ class RespuestaCobro {
   final DateTime fecha;
   final bool simulado;
   final bool duplicado;
+  final bool centralizada;
+  final List<ActualizacionStock> stockUpdates;
 
   const RespuestaCobro({
     required this.operacionId,
@@ -65,6 +68,8 @@ class RespuestaCobro {
     required this.fecha,
     required this.simulado,
     required this.duplicado,
+    this.centralizada = false,
+    this.stockUpdates = const [],
   });
 
   factory RespuestaCobro.fromJson(Map<String, dynamic> json) {
@@ -80,8 +85,25 @@ class RespuestaCobro {
       fecha: DateTime.parse(data['createdAt'] as String),
       simulado: data['simulated'] as bool,
       duplicado: json['duplicate'] == true,
+      centralizada: data['centralized'] == true,
+      stockUpdates: (data['stockUpdates'] as List<dynamic>? ?? const [])
+          .map(
+            (raw) => ActualizacionStock.fromJson(raw as Map<String, dynamic>),
+          )
+          .toList(),
     );
   }
+}
+
+class ActualizacionStock {
+  final String productId;
+  final int stock;
+  const ActualizacionStock(this.productId, this.stock);
+  factory ActualizacionStock.fromJson(Map<String, dynamic> json) =>
+      ActualizacionStock(
+        json['productId'] as String,
+        (json['stock'] as num).toInt(),
+      );
 }
 
 class VentaResultado {
@@ -352,26 +374,28 @@ class VentasService {
       }
       final stockAntes = <String, int>{};
       final faltantes = <String>[];
-      for (final entrada in cantidadesPorProducto.entries) {
-        final filasProducto = await txn.query(
-          'productos',
-          columns: ['nombre', 'stock_actual', 'activo'],
-          where: 'id = ?',
-          whereArgs: [entrada.key],
-          limit: 1,
-        );
-        if (filasProducto.isEmpty ||
-            (filasProducto.single['activo'] as num).toInt() != 1) {
-          faltantes.add('Producto ${entrada.key} ya no está activo');
-          continue;
-        }
-        final row = filasProducto.single;
-        final disponibles = (row['stock_actual'] as num).toInt();
-        stockAntes[entrada.key] = disponibles;
-        if (disponibles < entrada.value) {
-          faltantes.add(
-            '${row['nombre']}: disponibles $disponibles, solicitadas ${entrada.value}',
+      if (!pago.centralizada) {
+        for (final entrada in cantidadesPorProducto.entries) {
+          final filasProducto = await txn.query(
+            'productos',
+            columns: ['nombre', 'stock_actual', 'activo'],
+            where: 'id = ?',
+            whereArgs: [entrada.key],
+            limit: 1,
           );
+          if (filasProducto.isEmpty ||
+              (filasProducto.single['activo'] as num).toInt() != 1) {
+            faltantes.add('Producto ${entrada.key} ya no está activo');
+            continue;
+          }
+          final row = filasProducto.single;
+          final disponibles = (row['stock_actual'] as num).toInt();
+          stockAntes[entrada.key] = disponibles;
+          if (disponibles < entrada.value) {
+            faltantes.add(
+              '${row['nombre']}: disponibles $disponibles, solicitadas ${entrada.value}',
+            );
+          }
         }
       }
       if (faltantes.isNotEmpty) {
@@ -440,38 +464,63 @@ class VentasService {
         'estado': pago.estado,
         'fecha': pago.fecha.toIso8601String(),
       });
-      for (final entrada in cantidadesPorProducto.entries) {
-        final anterior = stockAntes[entrada.key]!;
-        final resultante = anterior - entrada.value;
-        final actualizados = await txn.rawUpdate(
-          '''UPDATE productos
-             SET stock_actual = stock_actual - ?
-             WHERE id = ? AND activo = 1 AND stock_actual >= ?''',
-          [entrada.value, entrada.key, entrada.value],
-        );
-        if (actualizados != 1) {
-          throw const VentasException(
-            'El stock cambió durante la operación; vuelve a revisar el carrito.',
+      if (pago.centralizada) {
+        for (final update in pago.stockUpdates) {
+          await txn.update(
+            'productos',
+            {'stock_actual': update.stock},
+            where: 'id = ?',
+            whereArgs: [update.productId],
           );
         }
-        await txn.insert('movimientos_inventario', {
-          'producto_id': entrada.key,
-          'tipo': 'salida_venta',
-          'cantidad': entrada.value,
-          'stock_anterior': anterior,
-          'stock_resultante': resultante,
-          'fecha': pago.fecha.toIso8601String(),
-          'usuario_uid': usuario.uid,
-          'usuario_nombre': usuario.nombre,
-          'motivo': 'Venta ${pago.operacionId}',
-          'es_demo': 0,
-        });
+      } else {
+        for (final entrada in cantidadesPorProducto.entries) {
+          final anterior = stockAntes[entrada.key]!;
+          final resultante = anterior - entrada.value;
+          final actualizados = await txn.rawUpdate(
+            '''UPDATE productos
+             SET stock_actual = stock_actual - ?
+             WHERE id = ? AND activo = 1 AND stock_actual >= ?''',
+            [entrada.value, entrada.key, entrada.value],
+          );
+          if (actualizados != 1) {
+            throw const VentasException(
+              'El stock cambió durante la operación; vuelve a revisar el carrito.',
+            );
+          }
+          await txn.insert('movimientos_inventario', {
+            'producto_id': entrada.key,
+            'tipo': 'salida_venta',
+            'cantidad': entrada.value,
+            'stock_anterior': anterior,
+            'stock_resultante': resultante,
+            'fecha': pago.fecha.toIso8601String(),
+            'usuario_uid': usuario.uid,
+            'usuario_nombre': usuario.nombre,
+            'motivo': 'Venta ${pago.operacionId}',
+            'es_demo': 0,
+          });
+        }
       }
       return venta;
     });
   }
 
   Future<List<Venta>> obtenerHistorial({
+    DateTime? desde,
+    DateTime? hasta,
+    String? estado,
+  }) async {
+    if (centralSyncEnabled) {
+      return CentralApiService.instance.obtenerVentas(
+        desde: desde,
+        hasta: hasta,
+      );
+    }
+    return obtenerHistorialLocal(desde: desde, hasta: hasta, estado: estado);
+  }
+
+  Future<List<Venta>> obtenerHistorialLocal({
     DateTime? desde,
     DateTime? hasta,
     String? estado,
@@ -509,6 +558,14 @@ class VentasService {
   }
 
   Future<Venta?> obtenerVenta(String id) async {
+    if (centralSyncEnabled) {
+      final ventas = await CentralApiService.instance.obtenerVentas(id: id);
+      return ventas.isEmpty ? null : ventas.single;
+    }
+    return obtenerVentaLocal(id);
+  }
+
+  Future<Venta?> obtenerVentaLocal(String id) async {
     final db = await DatabaseService.instance.database;
     final rows = await db.query(
       'ventas',
@@ -529,6 +586,21 @@ class VentasService {
       rows.first,
       detalles: details.map(DetalleVenta.fromMap).toList(),
     );
+  }
+
+  Future<(int, int)> importarHistorialLocalCentral() async {
+    if (!centralSyncEnabled) {
+      throw const VentasException(
+        'Activa el modo central para importar ventas antiguas.',
+      );
+    }
+    final headers = await obtenerHistorialLocal();
+    final fullSales = <Venta>[];
+    for (final header in headers) {
+      final full = await obtenerVentaLocal(header.id);
+      if (full != null && full.detalles.isNotEmpty) fullSales.add(full);
+    }
+    return CentralApiService.instance.importarVentasLocales(fullSales);
   }
 
   void close() => _client.close();
