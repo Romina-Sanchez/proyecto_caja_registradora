@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: caja-registradora-api
+    runtime: node
+    plan: starter
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: off
+    disk:
+      name: caja-registradora-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CENTRAL_DB_PATH
+        value: /var/data/minimarket.sqlite
+      - key: IDEMPOTENCY_STORE
+        value: /var/data/idempotency.json
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-admin.json
+      - key: GOOGLE_CLOUD_PROJECT
+        sync: false
+      - key: ADMIN_UIDS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: API_RATE_LIMIT_WINDOW_MS
+        value: "900000"
+      - key: API_RATE_LIMIT_MAX
+        value: "600"
+      - key: GEMINI_RATE_LIMIT_WINDOW_MS
+        value: "3600000"
+      - key: GEMINI_RATE_LIMIT_MAX
+        value: "20"
