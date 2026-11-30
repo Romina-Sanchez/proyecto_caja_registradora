@@ -1,6 +1,4 @@
 const express = require('express');
-const helmet = require('helmet');
-const { rateLimit } = require('express-rate-limit');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const {
@@ -59,7 +57,6 @@ function createApp({
   adminUids,
   random = Math.random,
   recognizeProducts = null,
-  rateLimits = {},
 } = {}) {
   if (!Number.isFinite(approvalRate) || approvalRate < 0 || approvalRate > 1) {
     throw new Error('approvalRate debe estar entre 0 y 1.');
@@ -69,29 +66,7 @@ function createApp({
   const admins = new Set(adminUids ?? (authRequired ? [] : ['academic-demo']));
   const app = express();
   app.locals.centralDb = db;
-  app.set('trust proxy', process.env.RENDER ? 1 : false);
-  app.use(helmet());
   app.disable('x-powered-by');
-  const apiRateLimiter = rateLimit({
-    windowMs: rateLimits.api?.windowMs ?? 15 * 60 * 1000,
-    limit: rateLimits.api?.limit ?? 600,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    handler: (_req, res) => respondError(
-      res, 429, 'RATE_LIMITED', 'Demasiadas solicitudes. Intenta de nuevo más tarde.',
-    ),
-  });
-  const geminiRateLimiter = rateLimit({
-    windowMs: rateLimits.gemini?.windowMs ?? 60 * 60 * 1000,
-    limit: rateLimits.gemini?.limit ?? 20,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    keyGenerator: (req) => req.user.uid,
-    handler: (_req, res) => respondError(
-      res, 429, 'GEMINI_RATE_LIMITED', 'Se alcanzó el límite temporal de reconocimiento visual.',
-    ),
-  });
-  app.use('/api', apiRateLimiter);
   app.use(express.json({ limit: '5mb' }));
 
   const authenticate = async (req, res, next) => {
@@ -121,12 +96,7 @@ function createApp({
     if (!admins.has(req.user.uid)) return respondError(res, 403, 'ADMIN_REQUIRED', 'Esta operación requiere un cajero administrador configurado en ADMIN_UIDS.');
     return next();
   };
-  const privateRoute = (handler, admin = false, limiter = null) => [
-    authenticate,
-    ...(admin ? [adminOnly] : []),
-    ...(limiter ? [limiter] : []),
-    handler,
-  ];
+  const privateRoute = (handler, admin = false) => [authenticate, ...(admin ? [adminOnly] : []), handler];
 
   app.get('/api/health', (_req, res) => res.json({
     ok: true,
@@ -163,7 +133,7 @@ function createApp({
     } catch (_) {
       return respondError(res, 502, 'GEMINI_UPSTREAM_ERROR', 'No se pudo completar el reconocimiento visual.');
     }
-  }, false, geminiRateLimiter));
+  }));
   app.get('/api/products', ...privateRoute((req, res) => {
     const includeInactive = req.query.includeInactive === 'true' && admins.has(req.user.uid);
     const rows = db.prepare(`SELECT * FROM products ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY category COLLATE NOCASE, name COLLATE NOCASE`).all();

@@ -70,42 +70,6 @@ test('health, medios y catálogo central responden con 70 productos', async (t) 
   assert.equal(products.body.data.find((p) => p.id === 'PROD009').stock, 2);
 });
 
-test('Helmet añade cabeceras HTTP seguras y oculta el encabezado Express', async (t) => {
-  const f = fixture();
-  t.after(() => f.close());
-  const response = await request(f.app).get('/api/health');
-  assert.equal(response.status, 200);
-  assert.equal(response.headers['x-content-type-options'], 'nosniff');
-  assert.equal(response.headers['x-powered-by'], undefined);
-  assert.ok(response.headers['strict-transport-security']);
-});
-
-test('el limitador general responde 429 con un error JSON estable', async (t) => {
-  const f = fixture({ rateLimits: { api: { windowMs: 60_000, limit: 1 } } });
-  t.after(() => f.close());
-  assert.equal((await request(f.app).get('/api/health')).status, 200);
-  const limited = await request(f.app).get('/api/payment-methods');
-  assert.equal(limited.status, 429);
-  assert.equal(limited.body.error.code, 'RATE_LIMITED');
-  assert.ok(limited.headers['ratelimit']);
-});
-
-test('SQLite crea WAL y SHM junto a la base en la ruta persistente configurada', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caja-persistent-volume-'));
-  const databasePath = path.join(dir, 'volume', 'minimarket.sqlite');
-  const db = openCentralDatabase(databasePath);
-  t.after(() => {
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-  db.prepare("INSERT INTO settings(key, value) VALUES ('persistence-test', 'ok')").run();
-  assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-  assert.equal(db.prepare('PRAGMA busy_timeout').get().timeout, 5000);
-  assert.equal(fs.existsSync(databasePath), true);
-  assert.equal(fs.existsSync(`${databasePath}-wal`), true);
-  assert.equal(fs.existsSync(`${databasePath}-shm`), true);
-});
-
 test('el backend completa solo rutas de foto faltantes en semillas demo intactas', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caja-images-'));
   const databasePath = path.join(dir, 'minimarket.sqlite');
@@ -555,38 +519,6 @@ test('proxy Gemini rechaza imágenes inválidas y oculta errores del proveedor',
   assert.equal(failed.status, 502);
   assert.equal(failed.body.error.code, 'GEMINI_UPSTREAM_ERROR');
   assert.doesNotMatch(JSON.stringify(failed.body), /upstream details/);
-});
-
-test('Gemini limita por UID autenticado y permite que otro cajero conserve su cuota', async (t) => {
-  let recognized = 0;
-  const f = authenticatedFixture({
-    rateLimits: {
-      api: { windowMs: 60_000, limit: 10 },
-      gemini: { windowMs: 60_000, limit: 1 },
-    },
-    recognizeProducts: async () => {
-      recognized++;
-      return {
-        status: 'NOT_FOUND',
-        matched_product_ids: [],
-        ambiguous_candidates: [],
-        confidence: 0,
-        detected_description: '',
-      };
-    },
-  });
-  t.after(() => f.close());
-  const requestRecognition = (token) => request(f.app)
-    .post('/api/recognition/products')
-    .set('authorization', `Bearer ${token}`)
-    .send(validRecognitionRequest);
-
-  assert.equal((await requestRecognition('cashier-a-token')).status, 200);
-  const limited = await requestRecognition('cashier-a-token');
-  assert.equal(limited.status, 429);
-  assert.equal(limited.body.error.code, 'GEMINI_RATE_LIMITED');
-  assert.equal((await requestRecognition('cashier-b-token')).status, 200);
-  assert.equal(recognized, 2);
 });
 
 

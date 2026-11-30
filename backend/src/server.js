@@ -32,21 +32,10 @@ const approvalRate = Number(process.env.SIMULATION_APPROVAL_RATE ?? 0.85);
 if (!Number.isFinite(approvalRate) || approvalRate < 0 || approvalRate > 1) {
   throw new Error('SIMULATION_APPROVAL_RATE debe estar entre 0 y 1.');
 }
-function positiveIntegerEnv(name, fallback) {
-  const value = Number(process.env[name] ?? fallback);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`${name} debe ser un entero positivo.`);
-  }
-  return value;
-}
-
-const dataDirectory = process.env.RENDER ? '/var/data' : path.resolve('./data');
-const databasePath = path.resolve(
-  process.env.CENTRAL_DB_PATH || path.join(dataDirectory, 'minimarket.sqlite'),
-);
+const databasePath = path.resolve(process.env.CENTRAL_DB_PATH || './data/minimarket.sqlite');
 const legacyIdempotencyFile = process.env.IDEMPOTENCY_STORE
   ? path.resolve(process.env.IDEMPOTENCY_STORE)
-  : path.join(path.dirname(databasePath), 'idempotency.json');
+  : path.resolve('./data/idempotency.json');
 const adminUids = (process.env.ADMIN_UIDS || '')
   .split(',')
   .map((uid) => uid.trim())
@@ -58,36 +47,10 @@ const app = createApp({
   databasePath,
   legacyIdempotencyFile,
   adminUids,
-  rateLimits: {
-    api: {
-      windowMs: positiveIntegerEnv('API_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000),
-      limit: positiveIntegerEnv('API_RATE_LIMIT_MAX', 600),
-    },
-    gemini: {
-      windowMs: positiveIntegerEnv('GEMINI_RATE_LIMIT_WINDOW_MS', 60 * 60 * 1000),
-      limit: positiveIntegerEnv('GEMINI_RATE_LIMIT_MAX', 20),
-    },
-  },
   recognizeProducts: createGeminiRecognizer({
     apiKey: process.env.GEMINI_API_KEY,
     model: process.env.GEMINI_MODEL,
   }),
 });
 const port = Number(process.env.PORT || 3000);
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error('PORT debe ser un puerto TCP entero entre 1 y 65535.');
-}
-const server = app.listen(port, '0.0.0.0', () => {
-  console.log(`API central lista en el puerto ${port}; SQLite: ${databasePath}`);
-});
-
-let shuttingDown = false;
-function shutdown() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  server.close(() => {
-    app.locals.centralDb.close();
-  });
-}
-process.once('SIGTERM', shutdown);
-process.once('SIGINT', shutdown);
+app.listen(port, '0.0.0.0', () => console.log(`API central lista en el puerto ${port}; SQLite: ${databasePath}`));
