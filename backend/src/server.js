@@ -31,7 +31,21 @@ const approvalRate = Number(process.env.SIMULATION_APPROVAL_RATE ?? 0.85);
 if (!Number.isFinite(approvalRate) || approvalRate < 0 || approvalRate > 1) {
   throw new Error('SIMULATION_APPROVAL_RATE debe estar entre 0 y 1.');
 }
-const idempotencyFile = path.resolve(process.env.IDEMPOTENCY_STORE || './data/idempotency.json');
-const app = createApp({ verifyToken, authRequired: true, approvalRate, idempotencyFile });
+const databasePath = path.resolve(process.env.CENTRAL_DB_PATH || './data/minimarket.sqlite');
+const legacyIdempotencyFile = process.env.IDEMPOTENCY_STORE
+  ? path.resolve(process.env.IDEMPOTENCY_STORE)
+  : path.resolve('./data/idempotency.json');
+const adminUids = (process.env.ADMIN_UIDS || '')
+  .split(',')
+  .map((uid) => uid.trim())
+  .filter(Boolean);
+const app = createApp({
+  verifyToken,
+  authRequired: true,
+  approvalRate,
+  databasePath,
+  legacyIdempotencyFile,
+  adminUids,
+});
 const port = Number(process.env.PORT || 3000);
-app.listen(port, '0.0.0.0', () => console.log(`API simulada lista en el puerto ${port}`));
+app.listen(port, '0.0.0.0', () => console.log(`API central lista en el puerto ${port}; SQLite: ${databasePath}`));
