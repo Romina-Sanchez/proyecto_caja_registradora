@@ -96,7 +96,7 @@ class DatabaseService {
 
     return openDatabase(
       ruta,
-      version: 6,
+      version: 7,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -150,6 +150,18 @@ class DatabaseService {
         }
         if (oldVersion < 6) {
           await migrarInventarioV6(db, versionAnterior: oldVersion);
+        }
+        if (oldVersion < 7) {
+          await db.execute('''
+            UPDATE productos
+            SET imagen_path = CASE id
+              WHEN 'PROD035' THEN 'assets/images/products/PROD035_sublime_chocolate.jpg'
+              WHEN 'PROD054' THEN 'assets/images/products/PROD054_coca_cola_15l.jpg'
+            END
+            WHERE (imagen_path IS NULL OR imagen_path = '')
+              AND ((id = 'PROD035' AND nombre = 'Chocolate con leche' AND marca = 'Sublime' AND presentacion = 'barra')
+                OR (id = 'PROD054' AND nombre = 'Gaseosa Coca-Cola regular' AND marca = 'Coca-Cola' AND presentacion = '1.5 L'))
+          ''');
         }
       },
     );
@@ -543,6 +555,7 @@ class DatabaseService {
         categoria: 'Snacks y galletas',
         marca: 'Sublime',
         presentacion: 'barra',
+        imagenPath: 'assets/images/products/PROD035_sublime_chocolate.jpg',
       ),
       Producto(
         id: 'PROD036',
@@ -701,6 +714,7 @@ class DatabaseService {
         presentacion: '1.5 L',
         categoria: 'Bebidas',
         precioCentimos: 750,
+        imagenPath: 'assets/images/products/PROD054_coca_cola_15l.jpg',
       ),
       Producto(
         id: 'PROD055',

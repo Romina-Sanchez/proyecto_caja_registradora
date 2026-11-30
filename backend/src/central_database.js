@@ -101,6 +101,22 @@ function openCentralDatabase(file = './data/minimarket.sqlite') {
     PRAGMA user_version = 1;
   `);
 
+  // Backfill only verified image metadata on an unchanged demo product.
+  // Existing user supplied paths and all product/inventory fields are retained.
+  const updateDemoImage = db.prepare(`
+    UPDATE products SET image_path = ?
+    WHERE id = ? AND name = ? AND brand = ? AND presentation = ?
+      AND category = ? AND is_demo = 1 AND (image_path IS NULL OR image_path = '')
+  `);
+  for (const product of demoCatalog) {
+    if (product.imagePath) {
+      updateDemoImage.run(
+        product.imagePath, product.id, product.name, product.brand,
+        product.presentation, product.category,
+      );
+    }
+  }
+
   return db;
 }
 
