@@ -4,7 +4,7 @@ Backend académico con Node.js, Express y una única base SQLite persistente. El
 
 ## Requisitos y configuración
 
-- Node.js **24.x** (usa el módulo integrado `node:sqlite`; Render lo selecciona con el rango de `engines` en `package.json`).
+- Node.js **22.5 o posterior** (usa el módulo integrado `node:sqlite`).
 - Firebase Authentication configurado en Flutter.
 - Firebase Admin configurado en el servidor para verificar los ID tokens.
 
@@ -25,23 +25,6 @@ npm start
 Para usar otra ubicación de base de datos, define `CENTRAL_DB_PATH`. Si había una instalación anterior con el JSON de idempotencia, `IDEMPOTENCY_STORE` permite importar esas claves una sola vez a SQLite. Las nuevas claves se guardan en SQLite. No borres el archivo antiguo hasta comprobar que el servidor nuevo inicia correctamente.
 
 La API escucha en `0.0.0.0` para aceptar equipos de la misma red local. `GET /api/health` informa si está funcionando y la versión del esquema. Si Firebase Admin no está configurado, la API muestra health, pero bloquea operaciones privadas y cobros.
-
-## Despliegue preparado para Render
-
-El archivo `../render.yaml` prepara un Web Service con raíz `backend`, `npm ci --omit=dev`, `npm start`, health check `/api/health` y un disco persistente montado en `/var/data`. El auto deploy queda desactivado para que sincronizar la configuración no publique código automáticamente. La configuración de Blueprint no contiene credenciales.
-
-Render asigna `PORT`; el servidor valida ese valor y escucha en `0.0.0.0`. El rango de Node en `package.json` fija la línea 24.x. En Render, si no se define `CENTRAL_DB_PATH`, el backend usa `/var/data/minimarket.sqlite`; la variable queda explícita en el Blueprint. Define también `IDEMPOTENCY_STORE=/var/data/idempotency.json` para que cualquier archivo de idempotencia heredado se lea desde el mismo volumen. Las nuevas claves idempotentes se guardan dentro de SQLite. Los archivos `-wal` y `-shm` que SQLite genera quedan junto al `.sqlite` en `/var/data`.
-
-### Configuración inicial en el panel
-
-1. En Render crea un Blueprint desde la raíz del repositorio y confirma el servicio `caja-registradora-api`. El servicio necesita un plan de pago porque los discos persistentes no están disponibles para servicios gratuitos.
-2. En **Environment → Secret Files**, crea `firebase-admin.json` con la cuenta de servicio Firebase Admin. El Blueprint ya configura `GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/firebase-admin.json`; configura `GOOGLE_CLOUD_PROJECT` y `ADMIN_UIDS` en los valores solicitados por Render.
-3. Configura `GEMINI_API_KEY` como secreto solo si habilitarás Gemini. Los valores existentes en un `.env` local no se copian automáticamente al servicio y no deben agregarse al Blueprint ni al repositorio.
-4. No fijes `PORT` manualmente: Render lo asigna. Mantén una sola instancia mientras SQLite esté en el disco local del servicio.
-5. Antes de importar datos existentes, crea una copia SQLite consistente y comprueba que puede restaurarse. No copies solo `minimarket.sqlite` mientras exista su WAL. El legado `idempotency.json` se puede migrar mediante `IDEMPOTENCY_STORE`; no se elimina al importarlo.
-6. Tras crear el servicio, valida `https://<servicio>.onrender.com/api/health`, inicio Firebase, un usuario administrador y un cajero normal, además de las operaciones de catálogo, inventario, ventas e idempotencia. Estas comprobaciones en Render aún no se han ejecutado.
-
-La API aplica Helmet, un límite general por IP de 600 solicitudes por 15 minutos y un límite de Gemini de 20 solicitudes por UID cada hora. Los valores se pueden configurar con `API_RATE_LIMIT_WINDOW_MS`, `API_RATE_LIMIT_MAX`, `GEMINI_RATE_LIMIT_WINDOW_MS` y `GEMINI_RATE_LIMIT_MAX`. El limitador usa memoria local; sus contadores se reinician al reiniciar el proceso. Con SQLite este despliegue debe permanecer en una instancia. Si luego se escala horizontalmente, el limitador necesitará un almacén compartido.
 
 ## Catálogo y stock inicial de demostración
 
@@ -110,7 +93,7 @@ flutter run --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_UR
 5. Inicia sesión en ambos con cuentas Firebase. En el teléfono administrador, abre Inventario y pulsa Inicializar stock demo central una vez. Esta operación crea el catálogo demo y el stock central. Usa Sincronizar catálogo e historial local solo para publicar productos locales adicionales e importar ventas antiguas.
 6. Desde ambos teléfonos consulta el mismo producto. Registra una entrada desde el administrador, actualiza el otro teléfono, vende desde uno y verifica el stock, historial y resumen en el otro.
 
-El modo HTTP claro solo está habilitado en el manifest Android de **debug** para la red local. En Render, Flutter debe compilarse apuntando a la URL pública `https://...`. La compilación release todavía necesita su configuración de firma de producción; Android usa la firma debug en el proyecto actual. No hay pasarela real: tarjeta y QR son simulados y no se reciben datos bancarios.
+El modo HTTP claro solo está habilitado en el manifest Android de **debug** para la red local. No uses esta API académica en una red pública. En una compilación release se requiere HTTPS y medidas operativas adicionales. No hay pasarela real: tarjeta y QR son simulados y no se reciben datos bancarios.
 
 ## Pruebas
 

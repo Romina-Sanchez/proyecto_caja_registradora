@@ -1,78 +1,390 @@
 # Caja Registradora Inteligente
 
-Aplicación Android para una tienda de demostración universitaria. Permite consultar un catálogo, reconocer productos con una foto, buscar manualmente o leer códigos de barras, armar un carrito, registrar cobros simulados y consultar inventario, ventas e historial.
+Aplicación móvil desarrollada con Flutter para apoyar las operaciones de un minimarket de demostración académica. Permite consultar y administrar productos, identificar artículos mediante cámara, fotografía o código de barras, registrar compras y cobros simulados, y controlar el inventario y las ventas.
 
-## Arquitectura
+El proyecto contempla dos formas de funcionamiento: **modo local**, donde la información se guarda en el teléfono, y **modo central**, donde varios teléfonos comparten la información mediante una API ejecutada en una computadora dentro de la misma red local.
 
-- Flutter y Dart presentan la aplicación Android.
-- SQLite (sqflite) conserva los datos locales en modo sin conexión.
-- Firebase Authentication inicia sesión y emite los tokens que verifica el backend.
-- Node.js y Express exponen la API central de catálogo, inventario y ventas.
-- SQLite en el servidor es la fuente compartida cuando CENTRAL_SYNC_ENABLED=true.
-- ML Kit detecta objetos y lee códigos de barras. Gemini propone coincidencias de productos a partir de una fotografía; la persona cajera debe revisar y confirmar.
-- Los cobros con tarjeta y QR son simulados. No se procesa dinero real.
+> **Alcance académico:** esta aplicación es un prototipo funcional para demostración universitaria. No es un sistema POS de producción ni procesa pagos bancarios reales.
 
-La guía de [arquitectura central y dos teléfonos](docs/inventario_central_multicajero.md), la [documentación de ventas](docs/ventas.md), el [catálogo demo](docs/catalogo.md), las [fuentes de fotografías](docs/product_image_sources.md), el [guion universitario](docs/guion_demostracion_universitaria.md) y la [lista de pruebas físicas multicajero](docs/prueba_fisica_multicajero.md) describen el estado y los pasos.
+---
 
-## Modos de datos
+## 1. Funcionalidades
 
-- Local: catálogo, inventario, ventas e historial viven en el SQLite del teléfono.
-- Central: catálogo, stock, movimientos, cobros, ventas e historial se consultan y actualizan en la API/SQLite del servidor. La SQLite del teléfono funciona como caché y almacenamiento de comprobantes; no es la fuente de verdad.
+### Acceso y usuarios
+- Inicio de sesión mediante Firebase Authentication.
+- Identificación de los usuarios que realizan las operaciones.
+- Verificación de los tokens de Firebase en el backend.
+- Los usuarios autenticados pueden consultar y operar sobre el catálogo y las funciones habituales del sistema.
+- Algunas operaciones de configuración inicial, como la inicialización del inventario demo y la sincronización del catálogo, requieren que el UID esté autorizado en `ADMIN_UIDS`.
 
-Si la API central no responde, las operaciones centrales deben fallar con un mensaje. No se presentan como registradas localmente.
+### Productos y catálogo
+- Catálogo de demostración con 70 productos.
+- Consulta y búsqueda de productos.
+- Organización por categorías.
+- Registro y edición de productos.
+- Consulta de precios y existencias.
+- Fotografías verificadas para dos productos:
+  - `PROD035`: chocolate Sublime.
+  - `PROD054`: Coca-Cola de 1,5 L.
+- Los productos sin fotografía utilizan un icono representativo de su categoría.
 
-## Catálogo, imágenes y reconocimiento
+### Escáner y reconocimiento
+- Captura de fotografías mediante la cámara del dispositivo.
+- Detección de objetos y lectura de códigos de barras mediante Google ML Kit.
+- Reconocimiento y sugerencias de productos mediante Gemini, a través del backend.
+- Búsqueda manual como alternativa.
+- Confirmación de la coincidencia antes de agregar el producto al carrito.
 
-El catálogo demo tiene 70 productos con IDs estables. No hay fotografías locales cuya coincidencia exacta y licencia se hayan podido verificar; por eso la cobertura fotográfica verificada es actualmente **0/70 (0%)**. ProductoImagen conserva el icono por categoría en Catálogo, tarjetas, detalles y resultados de búsqueda/escáner cuando falta una imagen.
+Gemini es opcional. La clave `GEMINI_API_KEY` se configura exclusivamente en el entorno privado del backend. Nunca debe incorporarse a Flutter, a los argumentos `--dart-define` ni a la APK.
 
-El escáner permite una foto, detección local ML Kit, sugerencias Gemini, búsqueda manual y lectura de códigos de barras. Las coincidencias se confirman antes de agregarse. Gemini requiere una clave opcional configurada solo en el servidor. El cliente envía la imagen y un token Firebase al endpoint autenticado; nunca recibe la clave del proveedor. El flujo manual y la lectura local de códigos no requieren Gemini.
+### Carrito y cobros
+- Agregar y quitar productos del carrito.
+- Modificar cantidades.
+- Calcular subtotales y total de compra.
+- Validar las cantidades respecto al stock disponible.
+- Mostrar un resumen antes de confirmar el cobro.
+- Registrar el resultado y generar el comprobante correspondiente.
 
-## Carrito, cobro e inventario
+Los medios de pago disponibles son:
+- Efectivo.
+- Tarjeta (simulación).
+- Pago QR (simulación).
 
-El carrito valida cantidades respecto al stock visible y calcula importes. Antes del cobro se presenta la confirmación. El backend simula el resultado del medio de pago y la app solo guarda una venta aprobada. En modo central, una transacción SQLite guarda venta, detalles, pago, movimiento y descuento de stock; claves de idempotencia y verificaciones de stock evitan procesar dos veces una solicitud o dejar saldos negativos. En modo local, SQLite aplica la misma protección dentro de la base del dispositivo.
+**Importante:** tarjeta y QR no se conectan con entidades bancarias ni procesan dinero real. Son simulaciones para la demostración académica.
 
-Inventario registra entradas, salidas, ajustes, responsables y saldos anteriores/resultantes. El stock demo se inicia con una acción explícita, local o central; no se inicializa automáticamente al arrancar el servidor. Las acciones centrales administrativas verifican el UID en el backend mediante ADMIN_UIDS.
+### Inventario
+- Consulta de existencias.
+- Registro de entradas, salidas y ajustes.
+- Registro de movimientos y sus responsables.
+- Consulta de saldos anteriores y resultantes.
+- Identificación de productos con stock bajo.
+- Inicialización explícita del inventario de demostración.
 
-## Requisitos e instalación
+### Ventas e información
+- Registro de ventas.
+- Historial de operaciones.
+- Consulta de detalles de venta.
+- Resumen de ventas.
+- Identificación del usuario que realizó cada operación.
+- Consulta compartida de información cuando se utiliza el modo central.
 
-1. Instala Flutter compatible con pubspec.yaml, Android SDK y Node.js 22.5 o posterior.
-2. Configura Firebase para Android: habilita Email/Password, confirma el applicationId y prepara android/app/google-services.json y lib/firebase_options.dart.
-3. En la raíz ejecuta:
+### Preferencias
+- Modo claro y oscuro.
+- Configuración y preferencias visuales de la aplicación.
 
-       flutter pub get
-       flutter analyze
-       flutter test
+---
 
-4. Para el modo local:
+## 2. Tecnologías utilizadas
 
-       flutter run
+| Tecnología | Uso en el proyecto |
+|---|---|
+| Flutter y Dart | Aplicación móvil e interfaz |
+| SQLite / sqflite | Almacenamiento local y base de datos central |
+| Node.js | Entorno de ejecución del backend |
+| Express | API REST |
+| Firebase Authentication | Inicio de sesión e identidad de usuarios |
+| Firebase Admin | Verificación de tokens en el backend |
+| Google ML Kit | Detección y lectura de códigos de barras |
+| Gemini | Reconocimiento y sugerencias de productos a partir de fotografías |
+| HTTP | Comunicación entre Flutter y la API |
 
-5. Para el reconocimiento Gemini, configura opcionalmente GEMINI_API_KEY en backend/.env (solo en el servidor), inicia backend y apunta el cliente a la API con GEMINI_API_URL. En modo central usa la misma CENTRAL_API_URL. No pases una clave Gemini por dart-define ni la incluyas en una APK. Si la variable del servidor está vacía, foto/ML Kit, búsqueda manual y códigos de barras disponibles siguen funcionando; el endpoint devuelve que Gemini no está configurado.
+---
 
-## Backend central y dos teléfonos
+## 3. Arquitectura y modos de funcionamiento
 
-Sigue la [guía paso a paso](docs/inventario_central_multicajero.md). En resumen: instala dependencias en backend/, configura Firebase Admin y ADMIN_UIDS con UID reales, inicia el servidor en el computador conectado a la misma Wi-Fi, abre TCP/3000 en la red privada y compila ambos teléfonos con la IP LAN de ese computador:
+### Modo local
 
-       flutter run --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_URL=http://<IP-LAN>:3000 --dart-define=PAYMENTS_API_URL=http://<IP-LAN>:3000
+En este modo, la aplicación utiliza la base de datos SQLite del propio teléfono.
 
-La dirección localhost dentro de un teléfono apunta al propio teléfono, no al computador. El backend escucha en 0.0.0.0:3000. En la fecha de revisión, la interfaz Wi-Fi de la computadora de desarrollo reportó 10.89.246.166; vuelve a consultar ipconfig si cambia de red. El modo HTTP solo es apto para una red local de demostración y una compilación debug.
+- Los productos, inventario y ventas se gestionan localmente.
+- Los datos de un teléfono no se comparten automáticamente con los demás.
+- No se necesita iniciar el backend central para utilizar las funciones locales.
+- Las funciones que dependen del servicio Gemini requieren que el backend de reconocimiento esté disponible.
 
-## Pruebas y compilación
+### Modo central multicajero
 
-       npm test --prefix backend
-       flutter build apk --debug
+En este modo, varios teléfonos se conectan a una API central desarrollada con Node.js y Express.
 
-Para compilar una APK central para los teléfonos de esta Wi-Fi, vuelve a comprobar la IPv4 con ipconfig y reemplaza la dirección si cambió:
+La computadora ejecuta el backend y mantiene la base de datos SQLite central. Los teléfonos realizan solicitudes HTTP para consultar y actualizar la información compartida.
 
-       flutter build apk --debug --dart-define=CENTRAL_SYNC_ENABLED=true --dart-define=CENTRAL_API_URL=http://10.89.246.166:3000 --dart-define=PAYMENTS_API_URL=http://10.89.246.166:3000
+La arquitectura funciona de la siguiente manera:
 
-Ambos comandos generan build/app/outputs/flutter-apk/app-debug.apk; el último build de esta etapa es el central. El archivo incluye configuración Firebase Android y la URL LAN, pero no una clave Gemini. El proyecto Firebase del cliente coincide con el backend. backend/.env y su cuenta de servicio Firebase Admin están configurados localmente; verifica que el UID que se usará para presentar esté en ADMIN_UIDS. La compilación no demuestra conexión real: todavía se necesita ejecutar el servidor y probar con dos teléfonos.
+```text
+       TELÉFONO A                 TELÉFONO B
+      Flutter App                Flutter App
+           |                          |
+           |       Wi-Fi local        |
+           +------------+-------------+
+                        |
+                        v
+              BACKEND NODE.JS
+                  EXPRESS
+                        |
+             +----------+----------+
+             |                     |
+             v                     v
+        SQLite central       Firebase Admin
+             |
+             v
+      Catálogo, inventario,
+       ventas y movimientos
 
-## Limitaciones conocidas
+       Gemini (opcional)
+       mediante el backend
+```
 
-- 0/70 fotos exactas verificadas e incorporadas.
-- El catálogo demo tiene los campos de código de barras vacíos; la lectura está implementada, pero estos productos no se pueden emparejar por barcode hasta cargar códigos reales verificados.
-- Gemini requiere una clave opcional en el entorno privado del backend; la APK no lleva esa clave. Sin configuración, el reconocimiento visual no estará disponible.
-- Tarjeta y QR son simulaciones académicas.
-- El backend de demostración no está endurecido para Internet ni es un despliegue de producción.
-- La sincronización automatizada tiene pruebas de API con dos identidades y solicitudes concurrentes; la verificación física con dos teléfonos sigue pendiente hasta ejecutarse en la Wi-Fi y las cuentas reales.
+En el modo central:
+- Los teléfonos consultan el mismo catálogo.
+- Las operaciones de inventario se reflejan en la base central.
+- Las ventas aprobadas actualizan el stock central.
+- Los cajeros pueden consultar el historial y los resúmenes compartidos.
+- El backend valida los precios y la disponibilidad del inventario.
+- Se utilizan identificadores de idempotencia para evitar duplicaciones ante reintentos.
+
+**Condición de funcionamiento actual:** la computadora que ejecuta el backend debe permanecer encendida y los teléfonos deben poder comunicarse con ella a través de la misma red local. Si el backend deja de estar disponible, las operaciones centrales no deben presentarse como ventas registradas.
+
+El modo central actual no está publicado en Internet. No permite todavía utilizar el mismo inventario desde redes independientes sin una infraestructura de alojamiento adicional.
+
+---
+
+## 4. Requisitos
+
+Para ejecutar el proyecto se necesita:
+
+- Flutter y Dart compatibles con las versiones declaradas en `pubspec.yaml`.
+- Android SDK y herramientas de compilación Android.
+- Node.js compatible con la versión declarada en `backend/package.json`.
+- npm.
+- Un proyecto de Firebase configurado para Android.
+- Firebase Authentication habilitado con el método de acceso utilizado por la aplicación.
+- Para el modo central: una computadora y teléfonos conectados a la misma red local.
+- Para el reconocimiento Gemini: una clave válida configurada en el backend.
+
+---
+
+## 5. Instalación y ejecución
+
+### 5.1. Obtener las dependencias de Flutter
+
+Desde la carpeta raíz del proyecto:
+
+```powershell
+flutter pub get
+```
+
+Configura Firebase para Android utilizando los archivos correspondientes al proyecto:
+
+- `android/app/google-services.json`
+- `lib/firebase_options.dart`
+
+No publiques archivos de credenciales ni claves privadas en repositorios públicos.
+
+### 5.2. Ejecutar en modo local
+
+Desde la raíz:
+
+```powershell
+flutter run
+```
+
+En este modo cada dispositivo utiliza su propia base de datos local.
+
+### 5.3. Preparar el backend central
+
+Desde la carpeta `backend`:
+
+```powershell
+cd backend
+npm ci
+```
+
+Configura las variables necesarias en `backend/.env`, tomando como referencia `backend/.env.example`.
+
+Entre las configuraciones utilizadas se encuentran:
+
+| Variable | Propósito |
+|---|---|
+| `PORT` | Puerto del servidor; en la demostración local se utiliza 3000 |
+| `CENTRAL_DB_PATH` | Ruta de la base de datos SQLite central |
+| `GOOGLE_CLOUD_PROJECT` | Identificador del proyecto Firebase |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Ruta al archivo privado de cuenta de servicio Firebase |
+| `ADMIN_UIDS` | UID autorizados para operaciones administrativas específicas |
+| `GEMINI_API_KEY` | Clave privada opcional para el reconocimiento Gemini |
+| `GEMINI_MODEL` | Modelo Gemini, si se configura |
+
+Los nombres y valores requeridos deben contrastarse con `backend/.env.example` y la configuración vigente del backend.
+
+**Seguridad:** no compartas el archivo `.env`, la cuenta de servicio Firebase, tokens de acceso ni la clave Gemini. El archivo `.env` debe permanecer fuera de Git.
+
+Inicia el backend:
+
+```powershell
+npm start
+```
+
+La API estará disponible en el puerto configurado. En la configuración habitual de demostración:
+
+```text
+http://localhost:3000
+```
+
+Comprueba su disponibilidad desde la computadora:
+
+```text
+http://localhost:3000/api/health
+```
+
+### 5.4. Conectar teléfonos al backend central
+
+1. Conecta la computadora y los teléfonos a la misma red Wi-Fi.
+2. En Windows ejecuta:
+
+   ```powershell
+   ipconfig
+   ```
+
+3. Identifica la dirección IPv4 de la interfaz Wi-Fi de la computadora.
+4. Comprueba que el firewall permita la comunicación por el puerto 3000 en la red privada.
+5. Desde el navegador del teléfono comprueba:
+
+   ```text
+   http://<IP-LAN>:3000/api/health
+   ```
+
+6. Compila la aplicación en modo central utilizando la dirección IPv4 actual:
+
+   ```powershell
+   flutter build apk --debug `
+     --dart-define=CENTRAL_SYNC_ENABLED=true `
+     --dart-define=CENTRAL_API_URL=http://<IP-LAN>:3000 `
+     --dart-define=PAYMENTS_API_URL=http://<IP-LAN>:3000
+   ```
+
+7. Instala la APK en los teléfonos e inicia sesión con las cuentas Firebase correspondientes.
+
+Reemplaza `<IP-LAN>` por la dirección IPv4 real de la computadora. No utilices `localhost` ni `10.0.2.2` en teléfonos físicos: esas direcciones no identifican a la computadora de la red.
+
+La dirección IP puede cambiar al conectarse a otra red. En ese caso, vuelve a consultar `ipconfig` y compila o configura la aplicación con la dirección correcta.
+
+---
+
+## 6. Pruebas
+
+### Pruebas de Flutter
+
+Desde la raíz del proyecto:
+
+```powershell
+flutter analyze
+flutter test
+```
+
+### Pruebas del backend
+
+Desde la raíz del proyecto:
+
+```powershell
+npm test --prefix backend
+```
+
+### Verificación física multicajero
+
+Para demostrar el funcionamiento central con dos o más teléfonos:
+
+- Iniciar el backend en la computadora.
+- Comprobar `/api/health` desde cada dispositivo.
+- Iniciar sesión con cuentas Firebase.
+- Consultar el mismo catálogo.
+- Registrar un movimiento de inventario.
+- Comprobar que el cambio se refleje en los otros teléfonos.
+- Registrar una venta y verificar el descuento de stock.
+- Consultar el historial y el resumen desde los demás dispositivos.
+
+Las pruebas automatizadas no sustituyen las pruebas físicas. Los resultados deben registrarse después de ejecutar cada caso.
+
+---
+
+## 7. Estructura general del proyecto
+
+```text
+caja_registradora/
+│
+├── android/                  # Configuración Android
+├── assets/
+│   └── images/
+│       └── products/         # Fotografías verificadas
+│
+├── backend/
+│   ├── src/                  # Servidor, API y lógica central
+│   ├── test/                 # Pruebas del backend
+│   ├── .env.example          # Ejemplo de configuración
+│   ├── package.json
+│   └── README.md             # Instrucciones del backend
+│
+├── docs/                     # Documentación complementaria
+│
+├── lib/
+│   ├── models/               # Modelos de datos
+│   ├── screens/              # Pantallas
+│   ├── services/             # Servicios y acceso a datos
+│   └── widgets/              # Componentes reutilizables
+│
+├── test/                     # Pruebas de Flutter
+├── pubspec.yaml
+└── README.md
+```
+
+La estructura puede variar conforme a los últimos cambios del repositorio. Para conocer el detalle de cada módulo, revisar las carpetas `lib/`, `backend/src/` y `docs/`.
+
+---
+
+## 8. Limitaciones y alcance pendiente
+
+El proyecto es una demostración académica y mantiene las siguientes limitaciones:
+
+- El backend central se ejecuta actualmente desde una computadora en la red local.
+- Los teléfonos que utilizan el modo central deben tener conectividad con esa computadora.
+- No existe todavía un despliegue permanente del backend en Internet.
+- No está implementado un modo offline central con cola de operaciones y sincronización posterior.
+- Las operaciones locales y centrales son modos de funcionamiento diferentes; los datos locales de un teléfono no se sincronizan automáticamente con los demás.
+- El inventario central utiliza SQLite y depende de la disponibilidad del backend.
+- Tarjeta y QR son medios de pago simulados.
+- La integración Gemini depende de una clave configurada en el backend.
+- Solo dos productos cuentan con fotografías verificadas; los demás utilizan iconos por categoría.
+- La lectura de códigos de barras está implementada, pero requiere que los productos tengan códigos válidos registrados para poder identificarlos directamente.
+- El reconocimiento sugerido por IA requiere revisión y confirmación de la persona cajera.
+
+Estas limitaciones no impiden demostrar las funciones implementadas dentro del alcance académico, pero deben explicarse durante la presentación.
+
+---
+
+## 9. Documentación complementaria
+
+El directorio `docs/` contiene documentos de apoyo para el desarrollo y la demostración. Entre ellos se encuentran:
+
+- Arquitectura central y funcionamiento multicajero.
+- Documentación del catálogo.
+- Documentación de ventas.
+- Fuentes y licencias de fotografías.
+- Protocolo de pruebas físicas multicajero.
+- Guion de demostración universitaria.
+
+También se puede consultar `backend/README.md` para conocer los endpoints, configuración y pruebas específicas del servidor.
+
+---
+
+## 10. Consideraciones para la demostración universitaria
+
+Antes de presentar:
+
+1. Comprobar que la aplicación inicia correctamente.
+2. Verificar el acceso con Firebase.
+3. Confirmar que el backend responde si se utilizará el modo central.
+4. Comprobar que el catálogo y el inventario contienen los datos de demostración.
+5. Realizar una venta de prueba.
+6. Mostrar el comprobante, historial y actualización del inventario.
+7. Si se presenta el funcionamiento multicajero, utilizar al menos dos teléfonos conectados a la misma red local.
+8. Aclarar que los pagos con tarjeta y QR son simulados.
+9. No mostrar credenciales, claves, tokens ni archivos privados.
+
+**Caja Registradora Inteligente** es un prototipo académico que integra tecnologías móviles, almacenamiento de datos, autenticación, reconocimiento de productos y administración de ventas e inventario en un escenario de minimarket.
