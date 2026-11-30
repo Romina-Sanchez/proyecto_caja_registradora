@@ -100,7 +100,7 @@ function openCentralDatabase(file = './data/minimarket.sqlite') {
     );
     PRAGMA user_version = 1;
   `);
-  seedDemoInventory(db);
+
   return db;
 }
 
@@ -116,43 +116,97 @@ function inTransaction(db, callback) {
   }
 }
 
-function seedDemoInventory(db) {
-  const initialized = db.prepare("SELECT value FROM settings WHERE key = 'demo_inventory_v1'").get();
-  if (initialized) return;
+function initializeDemoInventory(db) {
   const now = new Date().toISOString();
-  inTransaction(db, () => {
-    const insert = db.prepare(`
+  return inTransaction(db, () => {
+    const initialized = db.prepare(
+      "SELECT value FROM settings WHERE key = 'demo_inventory_v1'",
+    ).get();
+    if (initialized) {
+      return {
+        alreadyInitialized: true,
+        productsAdded: 0,
+        stockInitialized: 0,
+        movementsCreated: 0,
+        productsPreserved: demoCatalog.length,
+      };
+    }
+
+    const selectProduct = db.prepare('SELECT * FROM products WHERE id = ?');
+    const movementCount = db.prepare(
+      'SELECT COUNT(*) AS count FROM inventory_movements WHERE product_id = ?',
+    );
+    const insertProduct = db.prepare(`
       INSERT OR IGNORE INTO products
         (id, name, brand, presentation, category, price_cents, barcode, image_path,
          active, stock, minimum_stock, is_demo, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?)
+    `);
+    const initializeExisting = db.prepare(`
+      UPDATE products
+      SET stock = ?, minimum_stock = CASE WHEN minimum_stock = 0 THEN ? ELSE minimum_stock END,
+          is_demo = 1, updated_at = ?
+      WHERE id = ? AND stock = 0
     `);
     const movement = db.prepare(`
       INSERT INTO inventory_movements
         (product_id, type, quantity, stock_before, stock_after, created_at,
          cashier_uid, cashier_name, reason, is_demo)
       VALUES (?, 'adjustment', ?, 0, ?, ?, 'demo-seed', 'Sistema',
-              'Stock inicial ficticio para demostración', 1)
+              'Inicialización de stock ficticio de demostración v1', 1)
     `);
+
+    let productsAdded = 0;
+    let stockInitialized = 0;
+    let movementsCreated = 0;
+    let productsPreserved = 0;
     for (const product of demoCatalog) {
-      const result = insert.run(
-        product.id,
-        product.name,
-        product.brand,
-        product.presentation,
-        product.category,
-        product.priceCents,
-        product.barcode,
-        product.imagePath,
-        product.stock,
-        product.minimumStock,
-        now,
+      const result = insertProduct.run(
+        product.id, product.name, product.brand, product.presentation,
+        product.category, product.priceCents, product.barcode, product.imagePath,
+        product.stock, product.minimumStock, now,
       );
-      if (result.changes === 1 && product.stock > 0) {
-        movement.run(product.id, product.stock, product.stock, now);
+      if (result.changes === 1) {
+        productsAdded++;
+        stockInitialized++;
+        if (product.stock > 0) {
+          movement.run(product.id, product.stock, product.stock, now);
+          movementsCreated++;
+        }
+        continue;
       }
+
+      const existing = selectProduct.get(product.id);
+      const hasMovements = movementCount.get(product.id).count > 0;
+      const sameDemoProduct = existing &&
+        existing.name === product.name &&
+        existing.brand === product.brand &&
+        existing.presentation === product.presentation &&
+        existing.category === product.category &&
+        existing.price_cents === product.priceCents;
+      if (sameDemoProduct && existing.stock === 0 && !hasMovements) {
+        const updated = initializeExisting.run(
+          product.stock, product.minimumStock, now, product.id,
+        );
+        if (updated.changes === 1) {
+          stockInitialized++;
+          if (product.stock > 0) {
+            movement.run(product.id, product.stock, product.stock, now);
+            movementsCreated++;
+          }
+          continue;
+        }
+      }
+      productsPreserved++;
     }
     db.prepare("INSERT INTO settings(key, value) VALUES ('demo_inventory_v1', ?)").run(now);
+    return {
+      alreadyInitialized: false,
+      productsAdded,
+      stockInitialized,
+      movementsCreated,
+      productsPreserved,
+    };
   });
 }
 
@@ -203,4 +257,10 @@ function saleJson(db, row, includeDetails = true) {
   return sale;
 }
 
-module.exports = { openCentralDatabase, inTransaction, productJson, saleJson };
+module.exports = {
+  openCentralDatabase,
+  inTransaction,
+  initializeDemoInventory,
+  productJson,
+  saleJson,
+};

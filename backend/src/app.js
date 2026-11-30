@@ -1,7 +1,13 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const path = require('node:path');
-const { openCentralDatabase, inTransaction, productJson, saleJson } = require('./central_database');
+const {
+  openCentralDatabase,
+  inTransaction,
+  initializeDemoInventory,
+  productJson,
+  saleJson,
+} = require('./central_database');
 
 const METHODS = [
   { id: 'cash', name: 'Efectivo', simulated: false },
@@ -102,6 +108,14 @@ function createApp({
     ok: true,
     data: { uid: req.user.uid, displayName: req.user.name, isAdmin: admins.has(req.user.uid) },
   })));
+
+  app.post('/api/inventory/demo-initialize', ...privateRoute((req, res) => {
+    const result = initializeDemoInventory(db);
+    return res.status(result.alreadyInitialized ? 200 : 201).json({
+      ok: true,
+      data: result,
+    });
+  }, true));
 
   app.get('/api/products', ...privateRoute((req, res) => {
     const includeInactive = req.query.includeInactive === 'true' && admins.has(req.user.uid);

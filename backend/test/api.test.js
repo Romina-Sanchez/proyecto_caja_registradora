@@ -10,7 +10,7 @@ const { createApp } = require('../src/app');
 function fixture(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caja-central-'));
   const databasePath = path.join(dir, 'minimarket.sqlite');
-  const app = createApp({ databasePath, ...options });
+  const app = createApp({ databasePath, adminUids: ['academic-demo'], ...options });
   return {
     app,
     databasePath,
@@ -31,6 +31,12 @@ const cashCharge = (productId, price, quantity, idempotencyKey = key()) => ({
   },
 });
 
+async function initializeDemo(f, token) {
+  let operation = request(f.app).post('/api/inventory/demo-initialize');
+  if (token) operation = operation.set('authorization', `Bearer ${token}`);
+  return operation.send({});
+}
+
 function authenticatedFixture(options = {}) {
   return fixture({
     authRequired: true,
@@ -49,6 +55,8 @@ function authenticatedFixture(options = {}) {
 test('health, medios y catálogo central responden con 70 productos', async (t) => {
   const f = fixture();
   t.after(() => f.close());
+  const initialized = await initializeDemo(f);
+  assert.equal(initialized.status, 201);
   const health = await request(f.app).get('/api/health');
   assert.equal(health.status, 200);
   assert.equal(health.body.storage, 'sqlite');
@@ -63,6 +71,7 @@ test('health, medios y catálogo central responden con 70 productos', async (t) 
 test('dos clientes leen el mismo stock; una venta central se ve en historial', async (t) => {
   const f = authenticatedFixture();
   t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
   const productA = await request(f.app).get('/api/products/PROD009').set('authorization', 'Bearer cashier-a-token');
   const productB = await request(f.app).get('/api/products/PROD009').set('authorization', 'Bearer cashier-b-token');
   assert.equal(productA.body.data.stock, 2);
@@ -93,6 +102,7 @@ test('dos clientes leen el mismo stock; una venta central se ve en historial', a
 test('ventas de diferentes cajeros se atribuyen al UID verificado y se agrupan', async (t) => {
   const f = authenticatedFixture();
   t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
   for (const [token, expectedUid] of [
     ['cashier-a-token', 'cashier-a'],
     ['cashier-b-token', 'cashier-b'],
@@ -111,6 +121,7 @@ test('ventas de diferentes cajeros se atribuyen al UID verificado y se agrupan',
 test('dos ventas simultáneas de las últimas unidades no provocan stock negativo', async (t) => {
   const f = authenticatedFixture({ approvalRate: 1 });
   t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
   const a = cashCharge('PROD009', 350, 2);
   const b = cashCharge('PROD009', 350, 2);
   const [first, second] = await Promise.all([
@@ -130,6 +141,7 @@ test('dos ventas simultáneas de las últimas unidades no provocan stock negativ
 test('inventario central registra responsables, valida stock e impide duplicar movimientos', async (t) => {
   const f = authenticatedFixture();
   t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
   const headers = { authorization: 'Bearer admin-token' };
   const body = { productId: 'PROD006', type: 'entry', quantity: 8, requestId: 'entry-request-0001', reason: 'Recepción' };
   const entry = await request(f.app).post('/api/inventory/movements').set(headers).send(body);
@@ -185,6 +197,7 @@ test('idempotency survives API restart and does not deduct twice', async (t) => 
   const databasePath = path.join(dir, 'store.sqlite');
   const sale = cashCharge('PROD009', 350, 1, key());
   const firstApp = createApp({ databasePath, approvalRate: 1 });
+  await initializeDemo({ app: firstApp });
   const first = await request(firstApp).post('/api/charges')
     .set('idempotency-key', sale.idempotencyKey).send(sale.payload);
   firstApp.locals.centralDb.close();
@@ -199,10 +212,13 @@ test('idempotency survives API restart and does not deduct twice', async (t) => 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('demo inventory seeding is one-time and preserves stock across restarts', async (t) => {
+test('el servidor no inicializa el stock demo al arrancar; el estado persiste tras reinicio', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caja-demo-seed-'));
   const databasePath = path.join(dir, 'store.sqlite');
   const one = createApp({ databasePath });
+  assert.equal(one.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM products').get().n, 0);
+  const initialized = await initializeDemo({ app: one });
+  assert.equal(initialized.status, 201);
   const initialMovements = one.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_movements WHERE is_demo=1').get().n;
   one.locals.centralDb.prepare('UPDATE products SET stock=77 WHERE id=?').run('PROD009');
   one.locals.centralDb.close();
@@ -244,6 +260,7 @@ test('failed authentication configuration never approves a charge', async (t) =>
 test('rejected payment, invalid price, and insufficient stock never create a sale', async (t) => {
   const f = fixture({ approvalRate: 0 });
   t.after(() => f.close());
+  await initializeDemo(f);
   const rejectedRequest = { ...cashCharge('PROD011', 450, 1), payload: {
     items: [{ productId: 'PROD011', name: 'Harina', quantity: 1, unitPriceCents: 450 }], method: 'qr',
   } };
@@ -268,6 +285,7 @@ test('rejected payment, invalid price, and insufficient stock never create a sal
 test('catalog sync is stable on repeated calls; local sales can be imported once without stock changes', async (t) => {
   const f = authenticatedFixture();
   t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
   const sale = {
     id: 'legacy-sale-1', operationId: 'legacy-operation-1', cashierUid: 'old-cashier',
     cashierName: 'Cajero previo', createdAt: '2025-02-01T10:00:00.000Z', subtotalCents: 900,
@@ -284,4 +302,113 @@ test('catalog sync is stable on repeated calls; local sales can be imported once
   const history = await request(f.app).get('/api/sales').set(headers);
   assert.equal(history.body.data.length, 1);
   assert.equal(history.body.data[0].importedLocal, true);
+});
+
+test('la primera inicialización demo crea stock y movimientos identificados', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  const before = f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM products').get().n;
+  assert.equal(before, 0);
+  const response = await initializeDemo(f);
+  assert.equal(response.status, 201);
+  assert.equal(response.body.data.alreadyInitialized, false);
+  assert.equal(response.body.data.productsAdded, 70);
+  assert.equal(response.body.data.stockInitialized, 70);
+  assert.ok(response.body.data.movementsCreated > 0);
+  const movement = f.app.locals.centralDb.prepare(
+    "SELECT * FROM inventory_movements WHERE product_id='PROD009'",
+  ).get();
+  assert.equal(movement.type, 'adjustment');
+  assert.equal(movement.stock_before, 0);
+  assert.equal(movement.stock_after, 2);
+  assert.equal(movement.is_demo, 1);
+  assert.match(movement.reason, /Inicialización.*demo/i);
+});
+
+test('la segunda inicialización demo es idempotente y no duplica movimientos', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  await initializeDemo(f);
+  const before = f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_movements WHERE is_demo=1').get().n;
+  const second = await initializeDemo(f);
+  assert.equal(second.status, 200);
+  assert.equal(second.body.data.alreadyInitialized, true);
+  assert.equal(second.body.data.movementsCreated, 0);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_movements WHERE is_demo=1').get().n, before);
+});
+
+test('un cajero sin permisos no puede inicializar stock demo', async (t) => {
+  const f = authenticatedFixture();
+  t.after(() => f.close());
+  const response = await initializeDemo(f, 'cashier-a-token');
+  assert.equal(response.status, 403);
+  assert.equal(response.body.error.code, 'ADMIN_REQUIRED');
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM products').get().n, 0);
+});
+
+test('la inicialización conserva existencias centrales existentes', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  f.app.locals.centralDb.prepare(`
+    INSERT INTO products
+      (id,name,brand,presentation,category,price_cents,active,stock,minimum_stock,is_demo,updated_at)
+    VALUES ('PROD009','Fideos spaghetti','Don Vittorio','500 g','Abarrotes',350,1,77,3,1,?)
+  `).run(new Date().toISOString());
+  const response = await initializeDemo(f);
+  assert.equal(response.status, 201);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT stock FROM products WHERE id=?').get('PROD009').stock, 77);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT minimum_stock FROM products WHERE id=?').get('PROD009').minimum_stock, 3);
+  assert.equal(f.app.locals.centralDb.prepare("SELECT COUNT(*) AS n FROM inventory_movements WHERE product_id='PROD009'").get().n, 0);
+});
+
+test('la inicialización conserva movimientos e historial de ventas previos', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  const db = f.app.locals.centralDb;
+  db.prepare(`
+    INSERT INTO products
+      (id,name,brand,presentation,category,price_cents,active,stock,minimum_stock,is_demo,updated_at)
+    VALUES ('PROD011','Harina sin preparar','Nicolini','1 kg','Abarrotes',450,1,0,5,1,?)
+  `).run(new Date().toISOString());
+  db.prepare(`
+    INSERT INTO inventory_movements
+      (product_id,type,quantity,stock_before,stock_after,created_at,cashier_uid,cashier_name,reason,is_demo)
+    VALUES ('PROD011','sale_exit',1,1,0,?,'old-cashier','Cajero histórico','Venta previa',0)
+  `).run('2025-01-01T12:00:00.000Z');
+  db.prepare(`
+    INSERT INTO sales(id,payment_operation_id,cashier_uid,cashier_name,created_at,subtotal_cents,total_cents,method,status)
+    VALUES ('legacy-1','legacy-op-1','old-cashier','Cajero histórico','2025-01-01T12:00:00.000Z',450,450,'cash','approved')
+  `).run();
+  const movementBefore = db.prepare("SELECT * FROM inventory_movements WHERE product_id='PROD011'").get();
+  const response = await initializeDemo(f);
+  assert.equal(response.status, 201);
+  assert.deepEqual(db.prepare("SELECT * FROM inventory_movements WHERE product_id='PROD011'").get(), movementBefore);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sales WHERE id=?').get('legacy-1').n, 1);
+  assert.equal(db.prepare("SELECT stock FROM products WHERE id='PROD011'").get().stock, 0);
+});
+
+test('solicitudes simultáneas producen una sola inicialización central', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  const [a, b] = await Promise.all([initializeDemo(f), initializeDemo(f)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 201]);
+  assert.equal([a, b].filter((r) => r.body.data.alreadyInitialized === false).length, 1);
+  const movements = f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_movements WHERE is_demo=1').get().n;
+  assert.equal(movements, a.body.data.movementsCreated + b.body.data.movementsCreated);
+});
+
+test('un error SQLite revierte toda la inicialización demo', async (t) => {
+  const f = fixture();
+  t.after(() => f.close());
+  f.app.locals.centralDb.exec(`
+    CREATE TRIGGER fail_demo_movements
+    BEFORE INSERT ON inventory_movements WHEN NEW.is_demo=1
+    BEGIN SELECT RAISE(ABORT, 'simulated database error'); END;
+  `);
+  const response = await initializeDemo(f);
+  assert.equal(response.status, 500);
+  assert.equal(response.body.error.code, 'INTERNAL_ERROR');
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM products').get().n, 0);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT value FROM settings WHERE key=?').get('demo_inventory_v1'), undefined);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n, 0);
 });
