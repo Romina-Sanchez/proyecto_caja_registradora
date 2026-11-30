@@ -50,4 +50,32 @@ void main() {
 
     expect(find.byIcon(Icons.local_drink_outlined), findsOneWidget);
   });
+
+  testWidgets('carga una fotografía local verificada', (tester) async {
+    const productoConImagen = Producto(
+      id: 'PROD035',
+      nombre: 'Chocolate con leche',
+      marca: 'Sublime',
+      presentacion: 'barra',
+      precioCentimos: 450,
+      categoria: 'Snacks y galletas',
+      imagenPath: 'assets/images/products/PROD035_sublime_chocolate.jpg',
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ProductoImagen(
+            producto: productoConImagen,
+            width: 80,
+            height: 80,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byIcon(Icons.cookie_outlined), findsNothing);
+  });
 }

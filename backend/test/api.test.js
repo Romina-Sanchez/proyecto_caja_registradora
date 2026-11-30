@@ -6,6 +6,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const request = require('supertest');
 const { createApp } = require('../src/app');
+const { openCentralDatabase, initializeDemoInventory } = require('../src/central_database');
+const { createGeminiRecognizer } = require('../src/gemini_service');
 
 function fixture(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caja-central-'));
@@ -66,6 +68,28 @@ test('health, medios y catálogo central responden con 70 productos', async (t) 
   assert.equal(products.body.data.length, 70);
   assert.equal(products.body.data.find((p) => p.id === 'PROD006').stock, 0);
   assert.equal(products.body.data.find((p) => p.id === 'PROD009').stock, 2);
+});
+
+test('el backend completa solo rutas de foto faltantes en semillas demo intactas', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caja-images-'));
+  const databasePath = path.join(dir, 'minimarket.sqlite');
+  let db = openCentralDatabase(databasePath);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  initializeDemoInventory(db);
+  db.prepare("UPDATE products SET image_path=NULL, stock=77 WHERE id='PROD054'").run();
+  db.prepare("UPDATE products SET image_path='custom/local.jpg' WHERE id='PROD035'").run();
+  db.close();
+
+  db = openCentralDatabase(databasePath);
+  const cocaCola = db.prepare("SELECT image_path, stock, price_cents FROM products WHERE id='PROD054'").get();
+  const sublime = db.prepare("SELECT image_path FROM products WHERE id='PROD035'").get();
+  assert.equal(cocaCola.image_path, 'assets/images/products/PROD054_coca_cola_15l.jpg');
+  assert.equal(cocaCola.stock, 77);
+  assert.equal(cocaCola.price_cents, 750);
+  assert.equal(sublime.image_path, 'custom/local.jpg');
 });
 
 test('dos clientes leen el mismo stock; una venta central se ve en historial', async (t) => {
@@ -411,4 +435,126 @@ test('un error SQLite revierte toda la inicialización demo', async (t) => {
   assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM products').get().n, 0);
   assert.equal(f.app.locals.centralDb.prepare('SELECT value FROM settings WHERE key=?').get('demo_inventory_v1'), undefined);
   assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_movements').get().n, 0);
+});
+const validRecognitionRequest = {
+  mimeType: 'image/jpeg',
+  imageBase64: Buffer.from('photo-bytes').toString('base64'),
+  objectsDetected: 1,
+  products: [{
+    id: 'PROD027',
+    name: 'Gaseosa cola',
+    brand: 'Coca-Cola',
+    presentation: '500 ml',
+    category: 'Bebidas',
+  }],
+};
+
+test('reconocimiento Gemini requiere sesión Firebase válida', async (t) => {
+  const f = authenticatedFixture({
+    recognizeProducts: async () => ({
+      status: 'NOT_FOUND',
+      matched_product_ids: [],
+      ambiguous_candidates: [],
+      confidence: 0,
+      detected_description: '',
+    }),
+  });
+  t.after(() => f.close());
+  const response = await request(f.app).post('/api/recognition/products')
+    .send(validRecognitionRequest);
+  assert.equal(response.status, 401);
+  assert.equal(response.body.error.code, 'UNAUTHENTICATED');
+});
+
+test('proxy Gemini autenticado valida la foto y devuelve la coincidencia', async (t) => {
+  let received;
+  const f = authenticatedFixture({
+    recognizeProducts: async (input) => {
+      received = input;
+      return {
+        status: 'MATCH',
+        matched_product_ids: ['PROD027'],
+        ambiguous_candidates: [],
+        confidence: 0.94,
+        detected_description: 'Envase visible.',
+      };
+    },
+  });
+  t.after(() => f.close());
+  const response = await request(f.app).post('/api/recognition/products')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send(validRecognitionRequest);
+  assert.equal(response.status, 200);
+  assert.deepEqual(received.products.map((product) => product.id), ['PROD027']);
+  assert.equal(received.mimeType, 'image/jpeg');
+  assert.equal(response.body.data.matched_product_ids[0], 'PROD027');
+});
+
+test('proxy Gemini informa cuando el servidor no tiene clave configurada', async (t) => {
+  const f = authenticatedFixture();
+  t.after(() => f.close());
+  const response = await request(f.app).post('/api/recognition/products')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send(validRecognitionRequest);
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error.code, 'GEMINI_UNAVAILABLE');
+});
+
+test('proxy Gemini rechaza imágenes inválidas y oculta errores del proveedor', async (t) => {
+  const f = authenticatedFixture({
+    recognizeProducts: async () => {
+      throw new Error('upstream details must not reach the client');
+    },
+  });
+  t.after(() => f.close());
+  const invalid = await request(f.app).post('/api/recognition/products')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send({ ...validRecognitionRequest, imageBase64: '!!!' });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error.code, 'INVALID_RECOGNITION_REQUEST');
+
+  const failed = await request(f.app).post('/api/recognition/products')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send(validRecognitionRequest);
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.error.code, 'GEMINI_UPSTREAM_ERROR');
+  assert.doesNotMatch(JSON.stringify(failed.body), /upstream details/);
+});
+
+
+test('el servicio Gemini usa credencial del servidor y filtra IDs fuera del catálogo', async () => {
+  let sent;
+  const recognizer = createGeminiRecognizer({
+    apiKey: 'server-side-test-value',
+    model: 'test-model',
+    fetchImpl: async (url, options) => {
+      sent = { url: String(url), options };
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                status: 'MATCH',
+                matched_product_ids: ['PROD027', 'UNKNOWN'],
+                ambiguous_candidates: ['PROD027', 'UNKNOWN'],
+                confidence: 1.2,
+                detected_description: 'Bebida.',
+              }),
+            }],
+          },
+        }],
+      }), { status: 200 });
+    },
+  });
+  const result = await recognizer({
+    imageBase64: Buffer.from('photo').toString('base64'),
+    mimeType: 'image/jpeg',
+    products: [{ id: 'PROD027', name: 'Gaseosa', brand: 'Marca', presentation: '500 ml', category: 'Bebidas' }],
+    objectsDetected: 1,
+  });
+  assert.equal(sent.url, 'https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent');
+  assert.equal(sent.options.headers['x-goog-api-key'], 'server-side-test-value');
+  assert.deepEqual(result.matched_product_ids, ['PROD027']);
+  assert.deepEqual(result.ambiguous_candidates, ['PROD027']);
+  assert.equal(result.confidence, 1);
 });
