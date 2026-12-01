@@ -96,7 +96,7 @@ class DatabaseService {
 
     return openDatabase(
       ruta,
-      version: 7,
+      version: 8,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -122,6 +122,7 @@ class DatabaseService {
         await _insertarProductosIniciales(db);
         await crearTablasVentas(db);
         await crearTablaMovimientosInventario(db);
+        await crearTablaSincronizacionVentas(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -162,6 +163,9 @@ class DatabaseService {
               AND ((id = 'PROD035' AND nombre = 'Chocolate con leche' AND marca = 'Sublime' AND presentacion = 'barra')
                 OR (id = 'PROD054' AND nombre = 'Gaseosa Coca-Cola regular' AND marca = 'Coca-Cola' AND presentacion = '1.5 L'))
           ''');
+        }
+        if (oldVersion < 8) {
+          await crearTablaSincronizacionVentas(db);
         }
       },
     );
@@ -217,6 +221,26 @@ class DatabaseService {
     ''');
     await db.execute('CREATE INDEX idx_ventas_fecha ON ventas(fecha DESC)');
     await db.execute('CREATE INDEX idx_ventas_estado ON ventas(estado)');
+  }
+
+  @visibleForTesting
+  static Future<void> crearTablaSincronizacionVentas(
+    DatabaseExecutor db,
+  ) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sincronizacion_ventas (
+        venta_id TEXT PRIMARY KEY REFERENCES ventas(id) ON DELETE CASCADE,
+        dispositivo_id TEXT NOT NULL,
+        estado TEXT NOT NULL CHECK (estado IN ('pending', 'synced', 'conflict')),
+        intentos INTEGER NOT NULL DEFAULT 0 CHECK (intentos >= 0),
+        conflicto_json TEXT,
+        actualizado_en TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_sincronizacion_ventas_estado
+      ON sincronizacion_ventas(estado, actualizado_en)
+    ''');
   }
 
   @visibleForTesting

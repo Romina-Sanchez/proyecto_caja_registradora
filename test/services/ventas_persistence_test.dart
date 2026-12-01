@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:caja_registradora/models/item_compra.dart';
 import 'package:caja_registradora/models/producto.dart';
+import 'package:caja_registradora/services/catalogo_service.dart';
 import 'package:caja_registradora/services/database_service.dart';
 import 'package:caja_registradora/services/resumen_ventas_service.dart';
 import 'package:caja_registradora/services/ventas_service.dart';
@@ -66,6 +67,7 @@ void main() {
     );
     await DatabaseService.crearTablasVentas(db);
     await DatabaseService.crearTablaMovimientosInventario(db);
+    await DatabaseService.crearTablaSincronizacionVentas(db);
     DatabaseService.usarBaseDatosDePrueba(db);
   });
 
@@ -146,6 +148,52 @@ void main() {
       );
       final historyCopy = await service.obtenerVenta('operation-1');
       expect(historyCopy!.detalles.single.precioUnitarioCentimos, 450);
+      service.close();
+    },
+  );
+
+  test(
+    'una venta offline queda pendiente en la cola local y descuenta su stock',
+    () async {
+      final service = VentasService(
+        client: MockClient((_) async => throw StateError('sin red')),
+        baseUrl: 'https://offline.invalid',
+        centralMode: true,
+        cashierProvider: () async =>
+            const CajeroSesion(uid: 'uid-1', nombre: 'Cajera', token: ''),
+      );
+      final item = ItemCompra(
+        producto: Producto(
+          id: 'p1',
+          nombre: 'Leche',
+          categoria: 'Lácteos',
+          precioCentimos: 450,
+        ),
+        cantidad: 2,
+      );
+
+      final result = await service.cobrar(
+        items: [item],
+        medioPago: 'card',
+        importeRecibidoCentimos: 900,
+      );
+
+      expect(result.aprobada, isTrue);
+      expect(result.cobro.simulado, isTrue);
+      final sales = await db.query('ventas');
+      expect(sales, hasLength(1));
+      final queue = await db.query('sincronizacion_ventas');
+      expect(queue, hasLength(1));
+      expect(queue.single['estado'], 'pending');
+      expect(queue.single['dispositivo_id'], isNotEmpty);
+      expect(
+        (await db.query(
+          'productos',
+          where: 'id=?',
+          whereArgs: ['p1'],
+        )).single['stock_actual'],
+        8,
+      );
       service.close();
     },
   );
@@ -239,6 +287,75 @@ void main() {
       expect(reloadedHistory, hasLength(1));
       expect(reloadedHistory.single.id, 'operation-2');
       offlineService.close();
+    },
+  );
+
+  test('una actualización de catálogo conserva el stock reducido por ventas pendientes', () async {
+    await db.insert('ventas', {
+      'id': 'pending-cache-sale',
+      'fecha': DateTime.now().toUtc().toIso8601String(),
+      'cajero_uid': 'uid-1',
+      'subtotal_centimos': 900,
+      'total_centimos': 900,
+      'estado': 'approved',
+      'medio_pago': 'card',
+      'importe_recibido_centimos': 900,
+      'vuelto_centimos': 0,
+      'estado_pago': 'approved',
+    });
+    await db.insert('detalles_venta', {
+      'venta_id': 'pending-cache-sale',
+      'producto_id': 'p1',
+      'producto_nombre': 'Leche',
+      'producto_marca': '',
+      'producto_presentacion': '',
+      'producto_categoria': 'Lácteos',
+      'cantidad': 2,
+      'precio_unitario_centimos': 450,
+      'subtotal_centimos': 900,
+    });
+    await db.insert('sincronizacion_ventas', {
+      'venta_id': 'pending-cache-sale',
+      'dispositivo_id': 'terminal-a',
+      'estado': 'pending',
+      'actualizado_en': DateTime.now().toUtc().toIso8601String(),
+    });
+
+    await CatalogoService.guardarInstantaneaCentral(
+      const Producto(
+        id: 'p1',
+        nombre: 'Leche',
+        categoria: 'Lácteos',
+        precioCentimos: 450,
+        stockActual: 8,
+      ),
+    );
+
+    final cached = (await db.query(
+      'productos',
+      where: 'id=?',
+      whereArgs: ['p1'],
+    )).single;
+    expect(cached['stock_actual'], 6);
+  });
+
+  test(
+    'la cola nueva no incorpora las ventas históricas automáticamente',
+    () async {
+      await db.insert('ventas', {
+        'id': 'legacy-sale',
+        'fecha': DateTime.now().toUtc().toIso8601String(),
+        'cajero_uid': 'uid-1',
+        'subtotal_centimos': 450,
+        'total_centimos': 450,
+        'estado': 'approved',
+        'medio_pago': 'cash',
+        'importe_recibido_centimos': 450,
+        'vuelto_centimos': 0,
+        'estado_pago': 'approved',
+      });
+
+      expect(await db.query('sincronizacion_ventas'), isEmpty);
     },
   );
 

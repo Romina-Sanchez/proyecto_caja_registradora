@@ -8,11 +8,15 @@ class ResumenVentasService {
     required DateTime hasta,
   }) async {
     if (centralSyncEnabled) {
-      final remote = await CentralApiService.instance.obtenerResumen(
-        desde: desde,
-        hasta: hasta,
-      );
-      return _desdeCentral(remote);
+      try {
+        final remote = await CentralApiService.instance.obtenerResumen(
+          desde: desde,
+          hasta: hasta,
+        );
+        return _desdeCentral(remote);
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+      }
     }
     final db = await DatabaseService.instance.database;
     final inicio = DateTime(

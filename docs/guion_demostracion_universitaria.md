@@ -3,7 +3,7 @@
 ## Antes de exponer
 
 1. Elige modo central si ya están disponibles la Wi-Fi, la configuración Firebase Admin, dos cuentas y dos teléfonos; en caso contrario presenta claramente modo local en un teléfono.
-2. Para modo central, sigue inventario_central_multicajero.md, valida /api/health desde ambos teléfonos y confirma que la persona administradora está incluida en ADMIN_UIDS.
+2. Para modo central Firebase, sigue inventario_central_multicajero.md y confirma que los usuarios de prueba y la cuenta administradora están configurados.
 3. No muestres tokens, claves de Gemini, credenciales de cuenta de servicio ni contraseñas en pantalla.
 4. Si GEMINI_API_KEY no está configurada en el backend, usa la búsqueda manual o los códigos de barras y explica esa limitación.
 5. El stock demo es ficticio y los pagos son simulados.

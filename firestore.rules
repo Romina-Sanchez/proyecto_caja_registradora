@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // El documento admins/{UID} se crea una sola vez desde Firebase Console.
+    // Ningún cliente puede concederse el rol de administrador a sí mismo.
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /products/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      // Las cajas solo pueden disminuir el stock. El catálogo y las entradas/
+      // correcciones quedan reservados al administrador.
+      allow update: if isAdmin() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt'])
+        && request.resource.data.stock is int
+        && request.resource.data.stock >= 0
+        && resource.data.stock is int
+        && request.resource.data.stock <= resource.data.stock);
+    }
+
+    match /sales/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.status == 'approved'
+        && request.resource.data.totalCents is int
+        && request.resource.data.totalCents >= 0
+        && request.resource.data.details is list
+        && request.resource.data.method in ['cash', 'card', 'qr']
+        && (request.resource.data.cashierUid == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /movements/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.cashierUid == request.auth.uid
+        && request.resource.data.quantity is int && request.resource.data.quantity >= 0;
+      allow update, delete: if false;
+    }
+
+    match /inventoryConflicts/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.cashierUid == request.auth.uid;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolvedAt', 'resolvedBy']);
+      allow delete: if false;
+    }
+
+    match /settings/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}

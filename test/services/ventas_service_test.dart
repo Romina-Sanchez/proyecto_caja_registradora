@@ -93,7 +93,7 @@ void main() {
   });
 
   test(
-    'error de conexión conserva el carrito y no acepta cobro sin respuesta',
+    'error de conexión permite guardar el cobro simulado localmente',
     () async {
       final carrito = CarritoService(
         productoLookup: (id) async => Producto(
@@ -108,16 +108,16 @@ void main() {
       );
       await carrito.agregarProducto(_item().producto);
       final service = _service(
-        MockClient((_) async => http.Response('sin conexión', 503)),
+        MockClient((_) async => throw StateError('sin conexión')),
       );
-      await expectLater(
-        service.cobrar(
-          items: carrito.items,
-          medioPago: 'cash',
-          importeRecibidoCentimos: 1000,
-        ),
-        throwsA(isA<VentasException>()),
+      final result = await service.cobrar(
+        items: carrito.items,
+        medioPago: 'cash',
+        importeRecibidoCentimos: 1000,
       );
+      expect(result.aprobada, isTrue);
+      expect(result.cobro.simulado, isTrue);
+      expect(result.venta, isNotNull);
       expect(carrito.items, hasLength(1));
       carrito.dispose();
       service.close();

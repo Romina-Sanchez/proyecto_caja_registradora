@@ -1,26 +1,36 @@
 {
   "project_info": {
-    "project_number": "1007146714424",
-    "project_id": "caja-inteligente",
-    "storage_bucket": "caja-inteligente.firebasestorage.app"
+    "project_number": "869283705333",
+    "project_id": "caja-registradora-d87d8",
+    "storage_bucket": "caja-registradora-d87d8.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:1007146714424:android:0ca6a26a08089d2a372dcd",
+        "mobilesdk_app_id": "1:869283705333:android:12bccab039d3691120f0bc",
         "android_client_info": {
           "package_name": "com.example.caja_registradora"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "869283705333-ql0nn9qmhedraolk9qee37fuem8plt8d.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
-          "current_key": "AIzaSyBgeqjb0ggRDbGa6TPbLYhjmc9jXs_PthA"
+          "current_key": "AIzaSyCk0xcw8Nd6Z7c79XdpXiEp8KlBeFRYHVE"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "869283705333-ql0nn9qmhedraolk9qee37fuem8plt8d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

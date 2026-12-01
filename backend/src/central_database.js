@@ -51,7 +51,8 @@ function openCentralDatabase(file = './data/minimarket.sqlite') {
       total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
       method TEXT NOT NULL CHECK (method IN ('cash', 'card', 'qr')),
       status TEXT NOT NULL CHECK (status = 'approved'),
-      imported_local INTEGER NOT NULL DEFAULT 0 CHECK (imported_local IN (0, 1))
+      imported_local INTEGER NOT NULL DEFAULT 0 CHECK (imported_local IN (0, 1)),
+      device_id TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sales_cashier_date ON sales(cashier_uid, created_at DESC);
@@ -98,8 +99,33 @@ function openCentralDatabase(file = './data/minimarket.sqlite') {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS offline_sale_syncs (
+      sale_id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      synced_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS inventory_conflicts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      product_name TEXT NOT NULL,
+      requested_quantity INTEGER NOT NULL CHECK (requested_quantity > 0),
+      available_stock INTEGER NOT NULL CHECK (available_stock >= 0),
+      shortage_quantity INTEGER NOT NULL CHECK (shortage_quantity > 0),
+      cashier_uid TEXT NOT NULL,
+      cashier_name TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_inventory_conflicts_unresolved
+      ON inventory_conflicts(resolved_at, created_at DESC);
     PRAGMA user_version = 1;
   `);
+
+  const saleColumns = new Set(db.prepare('PRAGMA table_info(sales)').all().map((row) => row.name));
+  if (!saleColumns.has('device_id')) db.exec('ALTER TABLE sales ADD COLUMN device_id TEXT');
 
   // Backfill only verified image metadata on an unchanged demo product.
   // Existing user supplied paths and all product/inventory fields are retained.
@@ -256,6 +282,7 @@ function saleJson(db, row, includeDetails = true) {
     method: row.method,
     status: row.status,
     importedLocal: row.imported_local === 1,
+    deviceId: row.device_id ?? null,
   };
   if (includeDetails) {
     sale.details = db.prepare(`

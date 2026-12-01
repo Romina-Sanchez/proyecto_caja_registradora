@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../models/item_compra.dart';
 import '../models/venta.dart';
@@ -116,7 +118,8 @@ class VentaResultado {
 
 class VentasException implements Exception {
   final String message;
-  const VentasException(this.message);
+  final String? code;
+  const VentasException(this.message, {this.code});
   @override
   String toString() => message;
 }
@@ -129,6 +132,7 @@ class VentasService {
     Future<CajeroSesion?> Function()? cashierProvider,
     Future<Venta> Function(List<ItemCompra>, RespuestaCobro, CajeroSesion)?
     persistor,
+    bool? centralMode,
   }) : _client = client ?? http.Client(),
        // ignore: prefer_initializing_formals
        _auth = auth,
@@ -136,7 +140,8 @@ class VentasService {
        // ignore: prefer_initializing_formals
        _cashierProvider = cashierProvider,
        // ignore: prefer_initializing_formals
-       _persistor = persistor;
+       _persistor = persistor,
+       _centralMode = centralMode ?? centralSyncEnabled;
 
   final http.Client _client;
   final FirebaseAuth? _auth;
@@ -144,6 +149,7 @@ class VentasService {
   final Future<CajeroSesion?> Function()? _cashierProvider;
   final Future<Venta> Function(List<ItemCompra>, RespuestaCobro, CajeroSesion)?
   _persistor;
+  final bool _centralMode;
   String? _clavePendiente;
   String? _huellaPendiente;
 
@@ -160,17 +166,9 @@ class VentasService {
   }
 
   Future<List<MedioPagoApi>> obtenerMediosPago() async {
-    final response = await _request('GET', '/api/payment-methods');
-    final body = _decode(response);
-    if (response.statusCode != 200 || body['ok'] != true) {
-      throw VentasException(
-        _mensajeApi(body, 'No se pudieron consultar los medios de pago.'),
-      );
-    }
-    final data = body['data'] as List<dynamic>;
-    return data
-        .map((item) => MedioPagoApi.fromJson(item as Map<String, dynamic>))
-        .toList();
+    return const [MedioPagoApi('cash', 'Efectivo', true),
+      MedioPagoApi('card', 'Tarjeta (simulada)', true),
+      MedioPagoApi('qr', 'Pago QR (simulado)', true)];
   }
 
   Future<VentaResultado> cobrar({
@@ -197,6 +195,9 @@ class VentasService {
           (item) => {
             'productId': item.producto.id,
             'name': item.producto.nombreCompleto,
+            'brand': item.producto.marca,
+            'presentation': item.producto.presentacion,
+            'category': item.producto.categoria,
             'quantity': item.cantidad,
             'unitPriceCents': item.producto.precioCentimos,
           },
@@ -207,61 +208,234 @@ class VentasService {
       'method': medioPago,
       'received': importeRecibidoCentimos,
     });
-    if (_huellaPendiente != huella || _clavePendiente == null) {
-      _huellaPendiente = huella;
-      _clavePendiente = _nuevaClaveIdempotencia();
-    }
+    await _prepararClavePendiente(huella);
+    final deviceId = await obtenerDispositivoId();
     final token = usuario.token;
-    if (token.isEmpty) {
-      throw const VentasException(
-        'No se pudo validar la sesión con el servidor.',
+    late RespuestaCobro result;
+    var offline = token.isEmpty;
+    if (!offline) {
+      try {
+        final body = _centralMode
+            ? await CentralApiService.instance.cobrar(
+                idempotencyKey: _clavePendiente!,
+                body: {'method': medioPago, 'amountReceivedCents': importeRecibidoCentimos,
+                  'deviceId': deviceId, 'items': lineas})
+            : _decode(await _request('POST', '/api/charges', token: token,
+                idempotencyKey: _clavePendiente, body: {'method': medioPago,
+                  'amountReceivedCents': importeRecibidoCentimos, 'deviceId': deviceId, 'items': lineas}));
+        if (!_centralMode && body['ok'] != true) {
+          throw VentasException(_mensajeApi(body, 'No se pudo procesar el cobro.'));
+        }
+        result = RespuestaCobro.fromJson(body);
+        if (result.estado != 'approved' && result.estado != 'rejected') {
+          throw const VentasException(
+            'La API devolvió un estado de cobro inválido.',
+          );
+        }
+        if (result.totalCentimos != total || result.cajeroUid != usuario.uid) {
+          throw const VentasException(
+            'La respuesta de cobro no coincide con el carrito o la sesión.',
+          );
+        }
+        if (result.estado == 'rejected') {
+          await _limpiarClavePendiente();
+          return VentaResultado(cobro: result);
+        }
+      } on VentasException catch (error) {
+        if (error.code != 'NETWORK_ERROR' && error.code != 'unavailable' && error.code != 'deadline-exceeded') rethrow;
+        offline = true;
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR' && error.code != 'unavailable' && error.code != 'deadline-exceeded') {
+          throw VentasException(error.message, code: error.code);
+        }
+        offline = true;
+      }
+    }
+    if (offline) {
+      if (medioPago == 'cash' && importeRecibidoCentimos < total) {
+        throw const VentasException('El efectivo recibido no cubre el total.');
+      }
+      final operationId = _clavePendiente;
+      if (operationId == null) {
+        throw const VentasException(
+          'No se pudo crear el identificador de la venta.',
+        );
+      }
+      result = RespuestaCobro(
+        operacionId: operationId,
+        estado: 'approved',
+        medioPago: medioPago,
+        totalCentimos: total,
+        importeRecibidoCentimos: medioPago == 'cash'
+            ? importeRecibidoCentimos
+            : total,
+        vueltoCentimos: medioPago == 'cash'
+            ? importeRecibidoCentimos - total
+            : 0,
+        cajeroUid: usuario.uid,
+        fecha: DateTime.now().toUtc(),
+        simulado: true,
+        duplicado: false,
       );
     }
-    final response = await _request(
-      'POST',
-      '/api/charges',
-      token: token,
-      idempotencyKey: _clavePendiente,
-      body: {
-        'method': medioPago,
-        'amountReceivedCents': importeRecibidoCentimos,
-        'items': lineas,
-      },
+
+    final persistor = _persistor;
+    final venta = persistor != null
+        ? await persistor(items, result, usuario)
+        : await _guardarVentaAprobada(
+            items,
+            result,
+            usuario,
+            syncPending: offline && _centralMode,
+            deviceId: offline && _centralMode ? deviceId : null,
+          );
+    await _limpiarClavePendiente();
+    return VentaResultado(cobro: result, venta: venta);
+  }
+
+  Future<String> obtenerDispositivoId() async {
+    const key = 'caja_registradora_device_id_v1';
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final existing = preferences.getString(key);
+      if (existing != null && existing.isNotEmpty) return existing;
+      final created = _nuevaClaveIdempotencia();
+      await preferences.setString(key, created);
+      return created;
+    } catch (_) {
+      return 'device-${_nuevaClaveIdempotencia()}';
+    }
+  }
+
+  Future<int> contarVentasPendientes({String? cajeroUid}) async {
+    final db = await DatabaseService.instance.database;
+    return Sqflite.firstIntValue(
+          await db.rawQuery(
+            '''SELECT COUNT(*) FROM sincronizacion_ventas s
+             JOIN ventas v ON v.id=s.venta_id
+             WHERE s.estado='pending'${cajeroUid == null ? '' : ' AND v.cajero_uid=?'}''',
+            cajeroUid == null ? null : [cajeroUid],
+          ),
+        ) ??
+        0;
+  }
+
+  Future<int> contarConflictosPendientes() async {
+    final db = await DatabaseService.instance.database;
+    return Sqflite.firstIntValue(
+          await db.rawQuery(
+            "SELECT COUNT(*) FROM sincronizacion_ventas WHERE estado='conflict'",
+          ),
+        ) ??
+        0;
+  }
+
+  Future<int> sincronizarVentasPendientes() async {
+    if (!_centralMode) return 0;
+    final user = (_auth ?? FirebaseAuth.instance).currentUser;
+    if (user == null) return 0;
+    final db = await DatabaseService.instance.database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT v.* FROM ventas v
+      JOIN sincronizacion_ventas s ON s.venta_id=v.id
+      WHERE s.estado='pending' AND v.cajero_uid=?
+      ORDER BY v.fecha, v.id LIMIT 50
+    ''',
+      [user.uid],
     );
-    final body = _decode(response);
-    if (response.statusCode != 200 || body['ok'] != true) {
-      throw VentasException(
-        _mensajeApi(
-          body,
-          'La API no pudo procesar el cobro. Puedes reintentar.',
+    if (rows.isEmpty) return 0;
+    final sales = <Venta>[];
+    for (final row in rows) {
+      final details = await db.query(
+        'detalles_venta',
+        where: 'venta_id=?',
+        whereArgs: [row['id']],
+        orderBy: 'id',
+      );
+      sales.add(
+        Venta.fromMap(
+          row,
+          detalles: details.map(DetalleVenta.fromMap).toList(),
         ),
       );
     }
-    final result = RespuestaCobro.fromJson(body);
-    if (result.estado != 'approved' && result.estado != 'rejected') {
-      throw const VentasException(
-        'La API devolvió un estado de cobro inválido.',
+    try {
+      final result = await CentralApiService.instance.sincronizarVentasOffline(
+        sales: sales,
+        deviceId: await obtenerDispositivoId(),
       );
-    }
-    if (result.totalCentimos != total || result.cajeroUid != usuario.uid) {
-      throw const VentasException(
-        'La respuesta de cobro no coincide con el carrito o la sesión.',
+      final receipts = (result['receipts'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((raw) => Map<String, dynamic>.from(raw))
+          .toList();
+      final byId = {for (final receipt in receipts) receipt['saleId']: receipt};
+      for (final sale in sales) {
+        final receipt = byId[sale.id];
+        if (receipt == null) continue;
+        final conflicts = receipt['conflicts'] as List<dynamic>? ?? const [];
+        await db.update(
+          'sincronizacion_ventas',
+          {
+            'estado': conflicts.isEmpty ? 'synced' : 'conflict',
+            'intentos':
+                Sqflite.firstIntValue(
+                  await db.rawQuery(
+                    'SELECT intentos FROM sincronizacion_ventas WHERE venta_id=?',
+                    [sale.id],
+                  ),
+                )! +
+                1,
+            'conflicto_json': conflicts.isEmpty ? null : jsonEncode(conflicts),
+            'actualizado_en': DateTime.now().toUtc().toIso8601String(),
+          },
+          where: 'venta_id=?',
+          whereArgs: [sale.id],
+        );
+      }
+      return receipts.length;
+    } catch (_) {
+      await db.rawUpdate(
+        '''
+        UPDATE sincronizacion_ventas SET intentos=intentos+1,
+          actualizado_en=? WHERE estado='pending' AND venta_id IN
+          (SELECT id FROM ventas WHERE cajero_uid=? LIMIT 50)
+      ''',
+        [DateTime.now().toUtc().toIso8601String(), user.uid],
       );
+      rethrow;
     }
-    if (result.estado == 'rejected') {
-      _clavePendiente = null;
-      _huellaPendiente = null;
-      return VentaResultado(cobro: result);
-    }
+  }
 
-    final venta = await (_persistor ?? _guardarVentaAprobada)(
-      items,
-      result,
-      usuario,
-    );
+  Future<void> _prepararClavePendiente(String huella) async {
+    if (_huellaPendiente == huella && _clavePendiente != null) return;
+    _huellaPendiente = huella;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final savedFingerprint = preferences.getString(
+        'pending_charge_fingerprint',
+      );
+      final savedKey = preferences.getString('pending_charge_key');
+      if (savedFingerprint == huella && savedKey != null) {
+        _clavePendiente = savedKey;
+        return;
+      }
+      _clavePendiente = _nuevaClaveIdempotencia();
+      await preferences.setString('pending_charge_fingerprint', huella);
+      await preferences.setString('pending_charge_key', _clavePendiente!);
+    } catch (_) {
+      _clavePendiente = _nuevaClaveIdempotencia();
+    }
+  }
+
+  Future<void> _limpiarClavePendiente() async {
     _clavePendiente = null;
     _huellaPendiente = null;
-    return VentaResultado(cobro: result, venta: venta);
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove('pending_charge_fingerprint');
+      await preferences.remove('pending_charge_key');
+    } catch (_) {}
   }
 
   Future<http.Response> _request(
@@ -289,10 +463,11 @@ class VentasService {
                 .timeout(const Duration(seconds: 12))
           : await _client
                 .post(uri, headers: headers, body: jsonEncode(body))
-                .timeout(const Duration(seconds: 20));
+                .timeout(Duration(seconds: route == '/api/charges' ? 6 : 20));
     } catch (error) {
       throw const VentasException(
         'No se pudo conectar con la API de cobros. Revisa la conexión e inténtalo otra vez.',
+        code: 'NETWORK_ERROR',
       );
     }
   }
@@ -329,9 +504,11 @@ class VentasService {
     if (user == null) {
       return null;
     }
-    final token = await user.getIdToken();
-    if (token == null || token.isEmpty) {
-      return null;
+    String token = '';
+    try {
+      token = await user.getIdToken() ?? '';
+    } catch (_) {
+      // La sesión local identifica al cajero; el token se renueva al sincronizar.
     }
     return CajeroSesion(
       uid: user.uid,
@@ -343,8 +520,10 @@ class VentasService {
   Future<Venta> _guardarVentaAprobada(
     List<ItemCompra> items,
     RespuestaCobro pago,
-    CajeroSesion usuario,
-  ) async {
+    CajeroSesion usuario, {
+    bool syncPending = false,
+    String? deviceId,
+  }) async {
     final db = await DatabaseService.instance.database;
     return db.transaction((txn) async {
       final existente = await txn.query(
@@ -451,6 +630,14 @@ class VentasService {
         'vuelto_centimos': venta.vueltoCentimos,
         'estado_pago': venta.estadoPago,
       });
+      if (syncPending && deviceId != null) {
+        await txn.insert('sincronizacion_ventas', {
+          'venta_id': venta.id,
+          'dispositivo_id': deviceId,
+          'estado': 'pending',
+          'actualizado_en': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
       for (final detalle in detalles) {
         await txn.insert('detalles_venta', detalle.toMap(venta.id));
       }
@@ -512,10 +699,31 @@ class VentasService {
     String? estado,
   }) async {
     if (centralSyncEnabled) {
-      return CentralApiService.instance.obtenerVentas(
-        desde: desde,
-        hasta: hasta,
-      );
+      try {
+        final central = await CentralApiService.instance.obtenerVentas(
+          desde: desde,
+          hasta: hasta,
+        );
+        final localPending = await _obtenerVentasLocalesNoSincronizadas(
+          desde: desde,
+          hasta: hasta,
+        );
+        final merged = <String, Venta>{
+          for (final sale in central) sale.id: sale,
+        };
+        for (final sale in localPending) {
+          merged.putIfAbsent(sale.id, () => sale);
+        }
+        return merged.values.toList()
+          ..sort((a, b) => b.fecha.compareTo(a.fecha));
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+        return obtenerHistorialLocal(
+          desde: desde,
+          hasta: hasta,
+          estado: estado,
+        );
+      }
     }
     return obtenerHistorialLocal(desde: desde, hasta: hasta, estado: estado);
   }
@@ -557,6 +765,51 @@ class VentasService {
     return rows.map((row) => Venta.fromMap(row)).toList();
   }
 
+  Future<List<Venta>> _obtenerVentasLocalesNoSincronizadas({
+    DateTime? desde,
+    DateTime? hasta,
+  }) async {
+    final db = await DatabaseService.instance.database;
+    final where = <String>["s.estado IN ('pending','conflict')"];
+    final args = <Object?>[];
+    if (desde != null) {
+      where.add('v.fecha >= ?');
+      args.add(
+        DateTime(desde.year, desde.month, desde.day).toUtc().toIso8601String(),
+      );
+    }
+    if (hasta != null) {
+      where.add('v.fecha < ?');
+      args.add(
+        DateTime(
+          hasta.year,
+          hasta.month,
+          hasta.day + 1,
+        ).toUtc().toIso8601String(),
+      );
+    }
+    final rows = await db.rawQuery('''
+      SELECT v.* FROM ventas v JOIN sincronizacion_ventas s ON s.venta_id=v.id
+      WHERE ${where.join(' AND ')} ORDER BY v.fecha DESC
+    ''', args);
+    final sales = <Venta>[];
+    for (final row in rows) {
+      final details = await db.query(
+        'detalles_venta',
+        where: 'venta_id=?',
+        whereArgs: [row['id']],
+        orderBy: 'id',
+      );
+      sales.add(
+        Venta.fromMap(
+          row,
+          detalles: details.map(DetalleVenta.fromMap).toList(),
+        ),
+      );
+    }
+    return sales;
+  }
+
   Future<Venta?> obtenerVenta(String id) async {
     if (centralSyncEnabled) {
       final ventas = await CentralApiService.instance.obtenerVentas(id: id);
@@ -594,11 +847,28 @@ class VentasService {
         'Activa el modo central para importar ventas antiguas.',
       );
     }
-    final headers = await obtenerHistorialLocal();
+    final db = await DatabaseService.instance.database;
+    final legacyRows = await db.rawQuery('''
+      SELECT v.* FROM ventas v
+      LEFT JOIN sincronizacion_ventas s ON s.venta_id=v.id
+      WHERE s.venta_id IS NULL ORDER BY v.fecha DESC
+    ''');
     final fullSales = <Venta>[];
-    for (final header in headers) {
-      final full = await obtenerVentaLocal(header.id);
-      if (full != null && full.detalles.isNotEmpty) fullSales.add(full);
+    for (final row in legacyRows) {
+      final details = await db.query(
+        'detalles_venta',
+        where: 'venta_id=?',
+        whereArgs: [row['id']],
+        orderBy: 'id',
+      );
+      if (details.isNotEmpty) {
+        fullSales.add(
+          Venta.fromMap(
+            row,
+            detalles: details.map(DetalleVenta.fromMap).toList(),
+          ),
+        );
+      }
     }
     return CentralApiService.instance.importarVentasLocales(fullSales);
   }

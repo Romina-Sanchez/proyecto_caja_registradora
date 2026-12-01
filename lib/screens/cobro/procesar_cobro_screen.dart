@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/carrito_service.dart';
 import '../../services/configuracion_service.dart';
 import '../../services/ventas_service.dart';
+import '../../services/central_api_service.dart';
+import '../../services/sincronizacion_ventas_service.dart';
 
 class ProcesarCobroScreen extends StatefulWidget {
   const ProcesarCobroScreen({super.key});
@@ -135,6 +139,10 @@ class _ProcesarCobroScreenState extends State<ProcesarCobroScreen> {
       }
       final venta = result.venta!;
       carritoService.vaciarCarrito();
+      if (centralSyncEnabled) {
+        unawaited(SincronizacionVentasService.instance.actualizarEstado());
+        unawaited(SincronizacionVentasService.instance.sincronizarAhora());
+      }
       Navigator.pop(context, venta);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');

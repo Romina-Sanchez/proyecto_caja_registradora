@@ -23,7 +23,9 @@ try {
       projectId: process.env.GOOGLE_CLOUD_PROJECT,
     });
   }
-  verifyToken = (token) => getAuth().verifyIdToken(token, true);
+  // Signature/issuer/expiry are checked without a revocation lookup so a
+  // previously signed-in cashier can use the store LAN during internet outages.
+  verifyToken = (token) => getAuth().verifyIdToken(token, false);
 } catch (error) {
   console.error('Firebase Admin no está listo. Los cobros quedarán temporalmente deshabilitados. Configura GOOGLE_APPLICATION_CREDENTIALS y GOOGLE_CLOUD_PROJECT.', error.message);
 }

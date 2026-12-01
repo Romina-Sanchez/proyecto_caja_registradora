@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
+import 'package:firebase_ai/firebase_ai.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_commons/google_mlkit_commons.dart';
@@ -76,7 +78,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     }
   }
 
-  Future<void> _activarCamara() async {
+  Future<void> _activarCamara({bool iniciarLectorCodigo = false}) async {
     if (!_appActiva || _iniciandoCamara || _camera != null) return;
     setState(() {
       _iniciandoCamara = true;
@@ -89,7 +91,9 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         return;
       }
       setState(() => _camera = camara);
-      if (_modoCodigoBarras) await _iniciarStreamCodigo(camara);
+      if (iniciarLectorCodigo && _modoCodigoBarras) {
+        await _iniciarStreamCodigo(camara);
+      }
     } on CameraException catch (error) {
       if (mounted) {
         setState(() => _errorCamara = CameraService.mensajeError(error));
@@ -130,12 +134,6 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _formatoCodigoNoCompatible = false;
       _errorReconocimiento = null;
     });
-    if (usarCodigoBarras &&
-        camara != null &&
-        identical(_camera, camara) &&
-        _appActiva) {
-      await _iniciarStreamCodigo(camara);
-    }
   }
 
   Future<void> _iniciarStreamCodigo(CameraController camara) async {
@@ -258,7 +256,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     }
   }
 
-  Future<void> _reiniciarLecturaCodigo() async {
+  Future<void> _reiniciarLecturaCodigo({bool iniciarLector = true}) async {
     setState(() {
       _codigoEscaneado = null;
       _productoCodigoEncontrado = null;
@@ -267,7 +265,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       _formatoCodigoNoCompatible = false;
     });
     final camara = _camera;
-    if (camara != null && _modoCodigoBarras) {
+    if (iniciarLector && camara != null && _modoCodigoBarras) {
       await _iniciarStreamCodigo(camara);
     }
   }
@@ -295,7 +293,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Producto agregado al carrito.')),
       );
-      await _reiniciarLecturaCodigo();
+      await _reiniciarLecturaCodigo(iniciarLector: false);
     } catch (_) {
       if (mounted) {
         setState(
@@ -397,6 +395,13 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       if (mounted) {
         setState(() => _errorReconocimiento = _mensajeHttp(error.message));
       }
+    } on FirebaseAIException catch (error) {
+      if (kDebugMode) {
+        debugPrint('Firebase AI Logic falló: ${error.message}');
+      }
+      if (mounted) {
+        setState(() => _errorReconocimiento = _mensajeAi(error.message));
+      }
     } catch (error) {
       if (mounted) {
         setState(
@@ -425,6 +430,40 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
       return 'Se alcanzó el límite de solicitudes de Gemini. Inténtalo más tarde.';
     }
     return 'Gemini respondió con un error. Puedes buscar el producto manualmente.';
+  }
+
+  String _mensajeAi(String mensaje) {
+    final texto = mensaje.toLowerCase();
+    if (texto.contains('app check') ||
+        texto.contains('appcheck') ||
+        texto.contains('attestation') ||
+        texto.contains('debug token')) {
+      return 'Firebase AI Logic necesita autorizar esta instalación. Revisa App Check y registra el token de depuración.';
+    }
+    if (texto.contains('genai config not found') ||
+        texto.contains('firebase ai logic has not been set up') ||
+        texto.contains('enable firebase ai logic')) {
+      return 'Falta terminar la configuración de Firebase AI Logic en Firebase Console. Revisa que Gemini Developer API esté habilitada.';
+    }
+    if (texto.contains('not found') ||
+        texto.contains('model') && texto.contains('404')) {
+      return 'El modelo de Gemini configurado no está disponible. Actualiza la app a la versión más reciente.';
+    }
+    if (texto.contains('quota') ||
+        texto.contains('resource_exhausted') ||
+        texto.contains('429')) {
+      return 'Se alcanzó el límite gratuito de Gemini. Inténtalo más tarde.';
+    }
+    if (texto.contains('api_key_invalid') || texto.contains('invalid api key')) {
+      return 'La clave de Firebase de esta app no coincide con el proyecto. Revisa firebase_options.dart y google-services.json.';
+    }
+    if (texto.contains('permission') ||
+        texto.contains('403') ||
+        texto.contains('api has not been used') ||
+        texto.contains('blocked')) {
+      return 'Activa Firebase AI Logic y Gemini Developer API en Firebase Console.';
+    }
+    return 'Gemini no pudo analizar la fotografía. Revisa internet e inténtalo otra vez.';
   }
 
   Future<Producto?> _elegirProducto({
@@ -685,18 +724,20 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                         _procesandoCodigo ||
                         _resultado != null ||
                         _seleccionados.isNotEmpty;
-                    final flexVisor = constraints.maxHeight < 520 ? 4 : 6;
+                    // Keep the camera/photo viewport at a stable height. The
+                    // results panel below it can appear/disappear without
+                    // changing the preview's size.
+                    final altoVisor = constraints.maxHeight * 0.68;
 
                     return Column(
                       children: [
-                        Expanded(
-                          flex: mostrarPanel ? flexVisor : 1,
+                        SizedBox(
+                          height: altoVisor,
                           child: _construirVisor(context, camara, foto),
                         ),
                         if (mostrarPanel) ...[
                           const SizedBox(height: 10),
                           Expanded(
-                            flex: constraints.maxHeight < 520 ? 5 : 4,
                             child: ListView(
                               padding: const EdgeInsets.only(bottom: 8),
                               children: [
@@ -737,28 +778,13 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                                   _construirResultados(context, _resultado!),
                                 if (_seleccionados.isNotEmpty) ...[
                                   const SizedBox(height: 8),
-                                  Text(
-                                    'Seleccionados para agregar',
-                                    style: tema.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  ..._seleccionados.entries.map(
-                                    (entrada) => _tarjetaSeleccionada(
-                                      context,
-                                      _productosSeleccionados[entrada.key]!,
-                                      entrada.value,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
                                   SizedBox(
                                     width: double.infinity,
                                     child: FilledButton.icon(
                                       onPressed: _confirmarYAgregar,
                                       icon: const Icon(Icons.add_shopping_cart),
                                       label: Text(
-                                        'Confirmar y agregar (${_seleccionados.values.fold<int>(0, (suma, cantidad) => suma + cantidad)})',
+                                        'Agregar al carrito (${_seleccionados.values.fold<int>(0, (suma, cantidad) => suma + cantidad)})',
                                       ),
                                     ),
                                   ),
@@ -766,7 +792,8 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                               ],
                             ),
                           ),
-                        ],
+                        ] else
+                          const Expanded(child: SizedBox.shrink()),
                       ],
                     );
                   },
@@ -797,7 +824,9 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                           ? null
                           : _modoCodigoBarras
                           ? camara == null
-                                ? _activarCamara
+                                ? () => _activarCamara(
+                                    iniciarLectorCodigo: true,
+                                  )
                                 : _productoCodigoEncontrado != null ||
                                       _codigoNoEncontrado ||
                                       _errorCodigo != null
@@ -1193,7 +1222,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         if (hayCoincidencias) ...[
           const SizedBox(height: 12),
           Text(
-            'Coincidencias seguras',
+            'Productos reconocidos',
             style: Theme.of(context).textTheme.titleSmall
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),

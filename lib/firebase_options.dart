@@ -53,10 +53,10 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyBgeqjb0ggRDbGa6TPbLYhjmc9jXs_PthA',
-    appId: '1:1007146714424:android:0ca6a26a08089d2a372dcd',
-    messagingSenderId: '1007146714424',
-    projectId: 'caja-inteligente',
-    storageBucket: 'caja-inteligente.firebasestorage.app',
+    apiKey: 'AIzaSyCk0xcw8Nd6Z7c79XdpXiEp8KlBeFRYHVE',
+    appId: '1:869283705333:android:12bccab039d3691120f0bc',
+    messagingSenderId: '869283705333',
+    projectId: 'caja-registradora-d87d8',
+    storageBucket: 'caja-registradora-d87d8.firebasestorage.app',
   );
 }

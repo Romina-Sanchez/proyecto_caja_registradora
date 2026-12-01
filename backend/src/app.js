@@ -38,6 +38,9 @@ function validateCharge(body) {
   if (!['cash', 'card', 'qr'].includes(body.method)) {
     return { error: 'El medio de pago no está disponible.' };
   }
+  if (body.deviceId !== undefined && !isText(body.deviceId, 128)) {
+    return { error: 'El identificador de la caja no es válido.' };
+  }
   if (body.method === 'cash' && !integer(body.amountReceivedCents, totalCents, 1000000000)) {
     return { error: 'El efectivo recibido debe ser un importe válido igual o mayor al total.' };
   }
@@ -212,6 +215,20 @@ function createApp({
       (stock=0 OR (minimum_stock>0 AND stock<=minimum_stock)) ORDER BY stock, name COLLATE NOCASE`).all();
     res.json({ ok: true, data: rows.map(productJson) });
   }));
+  app.get('/api/inventory/conflicts', ...privateRoute((req, res) => {
+    const includeResolved = req.query.includeResolved === 'true' && admins.has(req.user.uid);
+    const rows = db.prepare(`SELECT * FROM inventory_conflicts ${includeResolved ? '' : 'WHERE resolved_at IS NULL'}
+      ORDER BY created_at DESC, id DESC LIMIT 500`).all();
+    res.json({ ok: true, data: rows.map(conflictJson) });
+  }));
+  app.post('/api/inventory/conflicts/:id/resolve', ...privateRoute((req, res) => {
+    const id = Number(req.params.id);
+    if (!integer(id, 1)) return respondError(res, 400, 'INVALID_CONFLICT', 'El conflicto indicado no es válido.');
+    const result = db.prepare('UPDATE inventory_conflicts SET resolved_at=? WHERE id=? AND resolved_at IS NULL')
+      .run(new Date().toISOString(), id);
+    if (!result.changes) return respondError(res, 404, 'CONFLICT_NOT_FOUND', 'El conflicto ya fue revisado o no existe.');
+    res.json({ ok: true, data: { id, resolved: true } });
+  }, true));
   app.post('/api/inventory/movements', ...privateRoute((req, res) => {
     const { productId, type, quantity, targetStock, reason = '', requestId } = req.body ?? {};
     if (!isText(productId) || !['entry', 'manual_exit', 'adjustment'].includes(type) ||
@@ -284,7 +301,9 @@ function createApp({
 
     const now = new Date().toISOString();
     const approved = req.body.method === 'cash' || random() < approvalRate;
-    const operationId = crypto.randomUUID();
+    // Reuse the client idempotency key as the sale ID. If the response is lost,
+    // an offline sync of that same checkout can recognize the committed sale.
+    const operationId = key;
     const status = approved ? 'approved' : 'rejected';
     const received = req.body.method === 'cash' ? req.body.amountReceivedCents : serverTotal;
     const change = req.body.method === 'cash' ? received - serverTotal : 0;
@@ -294,6 +313,7 @@ function createApp({
         operationId, status, method: req.body.method, totalCents: serverTotal,
         amountReceivedCents: received, changeCents: change,
         cashierUid: req.user.uid, cashierName: req.user.name, createdAt: now,
+        deviceId: req.body.deviceId ?? null,
         simulated: req.body.method !== 'cash', centralized: true,
         stockUpdates: approved ? products.map(({ product, quantity }) => ({
           productId: product.id,
@@ -312,8 +332,9 @@ function createApp({
         VALUES (?, ?, ?, ?, ?, ?)`).run(operationId, req.user.uid, req.body.method, status, serverTotal, now);
       if (approved) {
         db.prepare(`INSERT INTO sales(id, payment_operation_id, cashier_uid, cashier_name, created_at,
-          subtotal_cents, total_cents, method, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved')`)
-          .run(operationId, operationId, req.user.uid, req.user.name, now, serverTotal, serverTotal, req.body.method);
+          subtotal_cents, total_cents, method, status, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`)
+          .run(operationId, operationId, req.user.uid, req.user.name, now, serverTotal,
+            serverTotal, req.body.method, req.body.deviceId ?? null);
         const insertDetail = db.prepare(`INSERT INTO sale_details
           (sale_id, product_id, product_name, brand, presentation, category, quantity, unit_price_cents, subtotal_cents)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -339,6 +360,133 @@ function createApp({
       return response;
     });
     res.status(200).json(committed);
+  }));
+
+  app.post('/api/sales/sync-offline', ...privateRoute((req, res) => {
+    const { deviceId, sales } = req.body ?? {};
+    if (!isText(deviceId, 128) || !Array.isArray(sales) || sales.length < 1 || sales.length > 50) {
+      return respondError(res, 400, 'INVALID_OFFLINE_SALES', 'Envía un dispositivo y entre 1 y 50 ventas pendientes.');
+    }
+    const normalized = [];
+    for (const sale of sales) {
+      if (!sale || typeof sale !== 'object' || Array.isArray(sale)) {
+        return respondError(res, 400, 'INVALID_OFFLINE_SALE', 'Una venta pendiente tiene datos inválidos.');
+      }
+      const candidate = {
+        ...sale,
+        cashierUid: req.user.uid,
+        cashierName: req.user.name,
+      };
+      if (!Array.isArray(sale.details) || sale.details.length > 200 ||
+          sale.details.some((detail) => !detail || typeof detail !== 'object') ||
+          !validSaleImport(candidate) || sale.id !== sale.operationId ||
+          sale.details.some((detail) => detail.brand !== undefined && typeof detail.brand !== 'string' ||
+            detail.presentation !== undefined && typeof detail.presentation !== 'string' ||
+            detail.category !== undefined && typeof detail.category !== 'string' ||
+            detail.subtotalCents !== detail.quantity * detail.unitPriceCents)) {
+        return respondError(res, 400, 'INVALID_OFFLINE_SALE', 'Una venta pendiente tiene datos inválidos.');
+      }
+      normalized.push(candidate);
+    }
+
+    const result = inTransaction(db, () => {
+      const receipts = [];
+      const allConflicts = [];
+      for (const sale of normalized) {
+        const fingerprint = crypto.createHash('sha256')
+          .update(JSON.stringify({ sale, deviceId }))
+          .digest('hex');
+        const prior = db.prepare('SELECT fingerprint FROM offline_sale_syncs WHERE sale_id=?').get(sale.id);
+        if (prior) {
+          if (prior.fingerprint !== fingerprint) {
+            throw Object.assign(new Error('El identificador de venta ya se usó con otros datos.'), { status: 409, code: 'OFFLINE_SALE_CONFLICT' });
+          }
+          const conflicts = db.prepare('SELECT * FROM inventory_conflicts WHERE sale_id=? AND resolved_at IS NULL ORDER BY id').all(sale.id).map(conflictJson);
+          receipts.push({ saleId: sale.id, duplicate: true, conflicts });
+          allConflicts.push(...conflicts);
+          continue;
+        }
+
+        // A timed-out charge may already have been committed by this cashier.
+        // Match the persistent key before importing the local fallback copy.
+        const priorCharge = db.prepare('SELECT response_json FROM idempotency_keys WHERE cashier_uid=? AND key=?')
+          .get(req.user.uid, sale.operationId);
+        if (priorCharge) {
+          const charge = JSON.parse(priorCharge.response_json);
+          if (charge.data?.status === 'approved') {
+            db.prepare('INSERT INTO offline_sale_syncs(sale_id,device_id,fingerprint,synced_at) VALUES(?,?,?,?)')
+              .run(sale.id, deviceId, fingerprint, new Date().toISOString());
+            receipts.push({ saleId: sale.id, duplicate: true, conflicts: [] });
+            continue;
+          }
+        }
+
+        const existingSale = db.prepare('SELECT id FROM sales WHERE id=? OR payment_operation_id=?').get(sale.id, sale.operationId);
+        if (existingSale) {
+          db.prepare('INSERT INTO offline_sale_syncs(sale_id,device_id,fingerprint,synced_at) VALUES(?,?,?,?)')
+            .run(sale.id, deviceId, fingerprint, new Date().toISOString());
+          receipts.push({ saleId: sale.id, duplicate: true, conflicts: [] });
+          continue;
+        }
+
+        db.prepare(`INSERT INTO sales(id,payment_operation_id,cashier_uid,cashier_name,created_at,
+          subtotal_cents,total_cents,method,status,device_id) VALUES(?,?,?,?,?,?,?,?,'approved',?)`)
+          .run(sale.id, sale.operationId, req.user.uid, req.user.name, sale.createdAt,
+            sale.subtotalCents, sale.totalCents, sale.method, deviceId);
+        const insertDetail = db.prepare(`INSERT INTO sale_details
+          (sale_id,product_id,product_name,brand,presentation,category,quantity,unit_price_cents,subtotal_cents)
+          VALUES(?,?,?,?,?,?,?,?,?)`);
+        for (const detail of sale.details) {
+          insertDetail.run(sale.id, detail.productId, detail.name, detail.brand ?? '',
+            detail.presentation ?? '', detail.category ?? '', detail.quantity,
+            detail.unitPriceCents, detail.subtotalCents);
+        }
+        db.prepare(`INSERT INTO payments(id,sale_id,operation_id,method,received_cents,change_cents,status,created_at,simulated)
+          VALUES(?,?,?,?,?,?, 'approved', ?, 1)`)
+          .run(`offline-${sale.operationId}`, sale.id, sale.operationId, sale.method,
+            sale.receivedCents, sale.changeCents, sale.createdAt);
+
+        const quantities = new Map();
+        for (const detail of sale.details) {
+          const current = quantities.get(detail.productId) ?? { quantity: 0, name: detail.name };
+          current.quantity += detail.quantity;
+          quantities.set(detail.productId, current);
+        }
+        const saleConflicts = [];
+        for (const [productId, requested] of quantities) {
+          const product = db.prepare('SELECT * FROM products WHERE id=?').get(productId);
+          const available = product?.stock ?? 0;
+          const productName = product?.name ?? requested.name;
+          const consumed = Math.min(available, requested.quantity);
+          const after = available - consumed;
+          if (consumed > 0) {
+            db.prepare('UPDATE products SET stock=?,updated_at=? WHERE id=?')
+              .run(after, new Date().toISOString(), productId);
+            db.prepare(`INSERT INTO inventory_movements
+              (product_id,type,quantity,stock_before,stock_after,created_at,cashier_uid,cashier_name,reason,is_demo)
+              VALUES(?,'sale_exit',?,?,?,?,?,?,?,0)`)
+              .run(productId, consumed, available, after, sale.createdAt, req.user.uid,
+                req.user.name, `Venta offline ${sale.id}`);
+          }
+          if (requested.quantity > available) {
+            const conflict = db.prepare(`INSERT INTO inventory_conflicts
+              (sale_id,product_id,product_name,requested_quantity,available_stock,shortage_quantity,
+               cashier_uid,cashier_name,device_id,created_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?)`).run(sale.id, productId, productName,
+                requested.quantity, available, requested.quantity - available,
+                req.user.uid, req.user.name, deviceId, sale.createdAt);
+            const row = db.prepare('SELECT * FROM inventory_conflicts WHERE id=?').get(conflict.lastInsertRowid);
+            saleConflicts.push(conflictJson(row));
+            allConflicts.push(conflictJson(row));
+          }
+        }
+        db.prepare('INSERT INTO offline_sale_syncs(sale_id,device_id,fingerprint,synced_at) VALUES(?,?,?,?)')
+          .run(sale.id, deviceId, fingerprint, new Date().toISOString());
+        receipts.push({ saleId: sale.id, duplicate: false, conflicts: saleConflicts });
+      }
+      return { receipts, conflicts: allConflicts };
+    });
+    res.json({ ok: true, data: result });
   }));
 
   app.get('/api/sales', ...privateRoute((req, res) => {
@@ -452,12 +600,30 @@ function movementJson(row) {
   };
 }
 
+function conflictJson(row) {
+  return {
+    id: row.id,
+    saleId: row.sale_id,
+    productId: row.product_id,
+    productName: row.product_name,
+    requestedQuantity: row.requested_quantity,
+    availableStock: row.available_stock,
+    shortageQuantity: row.shortage_quantity,
+    cashierUid: row.cashier_uid,
+    cashierName: row.cashier_name,
+    deviceId: row.device_id,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at,
+    resolved: row.resolved_at !== null,
+  };
+}
+
 function validSaleImport(sale) {
   if (!(sale && isText(sale.id) && isText(sale.operationId) && isText(sale.cashierUid) &&
     isText(sale.cashierName) && typeof sale.createdAt === 'string' && Number.isFinite(Date.parse(sale.createdAt)) &&
     integer(sale.subtotalCents) && integer(sale.totalCents) && ['cash','card','qr'].includes(sale.method) &&
     integer(sale.receivedCents) && integer(sale.changeCents) && Array.isArray(sale.details) && sale.details.length > 0 &&
-    sale.details.every((d) => isText(d.productId) && isText(d.name) && integer(d.quantity,1) && integer(d.unitPriceCents) && integer(d.subtotalCents)))) return false;
+    sale.details.every((d) => d && typeof d === 'object' && !Array.isArray(d) && isText(d.productId) && isText(d.name) && integer(d.quantity,1) && integer(d.unitPriceCents) && integer(d.subtotalCents)))) return false;
   const detailsTotal = sale.details.reduce((sum, detail) => sum + detail.quantity * detail.unitPriceCents, 0);
   if (!Number.isSafeInteger(detailsTotal) || detailsTotal !== sale.totalCents || sale.subtotalCents !== sale.totalCents) return false;
   if (sale.method === 'cash') return sale.receivedCents >= sale.totalCents && sale.changeCents === sale.receivedCents - sale.totalCents;

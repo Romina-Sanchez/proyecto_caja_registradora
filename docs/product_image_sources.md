@@ -2,7 +2,7 @@
 
 ## Estado
 
-- Productos demo activos en una instalación nueva: 70 (SQLite local v7; catálogo central versión 1).
+- Productos demo activos en una instalación nueva: 70 (SQLite local v8; catálogo central versión 1).
 - Fotografías verificadas e incorporadas: 2.
 - Productos pendientes de fotografía verificada: 68.
 - Se intentó una consulta controlada a la API de Open Food Facts para Coca-Cola 500 ml; el servicio devolvió HTTP 503. No se repitió la solicitud por producto mientras el servicio estaba indisponible.

@@ -27,7 +27,8 @@ class InventarioService {
 
   Future<ResultadoInicializacionDemo> inicializarStockDemostracion() async {
     if (centralSyncEnabled) {
-      final result = await CentralApiService.instance.inicializarInventarioDemo();
+      final result = await CentralApiService.instance
+          .inicializarInventarioDemo();
       return ResultadoInicializacionDemo(
         inicializados: (result['stockInitialized'] as num).toInt(),
         omitidos: (result['productsPreserved'] as num).toInt(),
@@ -346,9 +347,13 @@ class InventarioService {
     String productoId,
   ) async {
     if (centralSyncEnabled) {
-      return CentralApiService.instance.obtenerMovimientos(
-        productoId: productoId,
-      );
+      try {
+        return await CentralApiService.instance.obtenerMovimientos(
+          productoId: productoId,
+        );
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+      }
     }
     final db = await DatabaseService.instance.database;
     final rows = await db.query(

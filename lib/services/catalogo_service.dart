@@ -10,14 +10,22 @@ class CatalogoService {
     bool incluirInactivos = false,
   }) async {
     if (centralSyncEnabled) {
-      final productos = await CentralApiService.instance.obtenerProductos(
-        incluirInactivos: incluirInactivos,
-      );
-      await _actualizarCache(productos);
-      final filtrados = categoria == null || categoria == 'Todas'
-          ? productos
-          : productos.where((p) => p.categoria == categoria).toList();
-      return filtrados;
+      try {
+        final productos = await CentralApiService.instance.obtenerProductos(
+          incluirInactivos: incluirInactivos,
+        );
+        await _actualizarCache(productos);
+        final filtrados = categoria == null || categoria == 'Todas'
+            ? productos
+            : productos.where((p) => p.categoria == categoria).toList();
+        return filtrados;
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+        return obtenerProductosLocales(
+          categoria: categoria,
+          incluirInactivos: incluirInactivos,
+        );
+      }
     }
     return obtenerProductosLocales(
       categoria: categoria,
@@ -55,10 +63,16 @@ class CatalogoService {
 
   static Future<List<String>> obtenerCategorias() async {
     if (centralSyncEnabled) {
-      final productos = await CentralApiService.instance.obtenerProductos();
-      await _actualizarCache(productos);
-      return productos.map((p) => p.categoria).toSet().toList()
-        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      try {
+        final productos = await CentralApiService.instance.obtenerProductos();
+        await _actualizarCache(productos);
+        return productos.map((p) => p.categoria).toSet().toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+        final products = await obtenerProductosLocales();
+        return products.map((p) => p.categoria).toSet().toList()..sort();
+      }
     }
     final db = await DatabaseService.instance.database;
 
@@ -74,18 +88,32 @@ class CatalogoService {
 
   static Future<List<Producto>> buscar(String texto) async {
     if (centralSyncEnabled) {
-      final productos = await CentralApiService.instance.obtenerProductos();
-      await _actualizarCache(productos);
-      final termino = texto.trim().toLowerCase();
-      return productos
-          .where(
-            (p) =>
-                p.nombreCompleto.toLowerCase().contains(termino) ||
-                p.categoria.toLowerCase().contains(termino) ||
-                p.presentacion.toLowerCase().contains(termino) ||
-                (p.codigoBarras ?? '').contains(termino),
-          )
-          .toList();
+      try {
+        final productos = await CentralApiService.instance.obtenerProductos();
+        await _actualizarCache(productos);
+        final termino = texto.trim().toLowerCase();
+        return productos
+            .where(
+              (p) =>
+                  p.nombreCompleto.toLowerCase().contains(termino) ||
+                  p.categoria.toLowerCase().contains(termino) ||
+                  p.presentacion.toLowerCase().contains(termino) ||
+                  (p.codigoBarras ?? '').contains(termino),
+            )
+            .toList();
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+        final query = texto.trim().toLowerCase();
+        return (await obtenerProductosLocales())
+            .where(
+              (p) =>
+                  p.nombreCompleto.toLowerCase().contains(query) ||
+                  p.categoria.toLowerCase().contains(query) ||
+                  p.presentacion.toLowerCase().contains(query) ||
+                  (p.codigoBarras ?? '').contains(query),
+            )
+            .toList();
+      }
     }
     final db = await DatabaseService.instance.database;
     final termino = '%${texto.trim()}%';
@@ -110,9 +138,13 @@ class CatalogoService {
 
   static Future<Producto?> obtenerPorId(String id) async {
     if (centralSyncEnabled) {
-      final product = await CentralApiService.instance.obtenerProducto(id);
-      if (product != null) await _actualizarCache([product]);
-      return product;
+      try {
+        final product = await CentralApiService.instance.obtenerProducto(id);
+        if (product != null) await _actualizarCache([product]);
+        return product;
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
+      }
     }
     final db = await DatabaseService.instance.database;
 
@@ -129,12 +161,16 @@ class CatalogoService {
 
   static Future<Producto?> obtenerActivoPorId(String id) async {
     if (centralSyncEnabled) {
-      final product = await CentralApiService.instance.obtenerProducto(id);
-      if (product != null && product.activo) {
-        await _actualizarCache([product]);
-        return product;
+      try {
+        final product = await CentralApiService.instance.obtenerProducto(id);
+        if (product != null && product.activo) {
+          await _actualizarCache([product]);
+          return product;
+        }
+        return null;
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
       }
-      return null;
     }
     final db = await DatabaseService.instance.database;
     final registros = await db.query(
@@ -149,12 +185,16 @@ class CatalogoService {
 
   static Future<Producto?> obtenerPorCodigoBarras(String codigo) async {
     if (centralSyncEnabled) {
-      final products = await CentralApiService.instance.obtenerProductos();
-      await _actualizarCache(products);
-      for (final product in products) {
-        if (product.codigoBarras == codigo) return product;
+      try {
+        final products = await CentralApiService.instance.obtenerProductos();
+        await _actualizarCache(products);
+        for (final product in products) {
+          if (product.codigoBarras == codigo) return product;
+        }
+        return null;
+      } on CentralApiException catch (error) {
+        if (error.code != 'NETWORK_ERROR') rethrow;
       }
-      return null;
     }
     final db = await DatabaseService.instance.database;
 
@@ -266,27 +306,36 @@ class CatalogoService {
     if (productos.isEmpty) return;
     final db = await DatabaseService.instance.database;
     await db.transaction((txn) async {
+      final pendingRows = await txn.rawQuery('''
+        SELECT d.producto_id, SUM(d.cantidad) AS cantidad
+        FROM detalles_venta d
+        JOIN sincronizacion_ventas s ON s.venta_id=d.venta_id
+        WHERE s.estado='pending'
+        GROUP BY d.producto_id
+      ''');
+      final pendingByProduct = <String, int>{
+        for (final row in pendingRows)
+          row['producto_id'] as String: (row['cantidad'] as num).toInt(),
+      };
       for (final product in productos) {
         final data = product.toMap();
+        final localStock =
+            (product.stockActual - (pendingByProduct[product.id] ?? 0)).clamp(
+              0,
+              product.stockActual,
+            );
+        data['stock_actual'] = localStock;
         final changed = await txn.update(
           'productos',
-          data..remove('stock_actual'),
+          data,
           where: 'id = ?',
           whereArgs: [product.id],
         );
         if (changed == 0) {
           await txn.insert(
             'productos',
-            product.toMap(),
+            data,
             conflictAlgorithm: ConflictAlgorithm.ignore,
-          );
-        } else {
-          // Stock es una instantánea remota; se actualiza tras la metadata.
-          await txn.update(
-            'productos',
-            {'stock_actual': product.stockActual},
-            where: 'id = ?',
-            whereArgs: [product.id],
           );
         }
       }

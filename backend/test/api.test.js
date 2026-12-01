@@ -142,6 +142,104 @@ test('ventas de diferentes cajeros se atribuyen al UID verificado y se agrupan',
   assert.deepEqual(summary.body.data.byCashier.map((row) => row.uid).sort(), ['cashier-a', 'cashier-b']);
 });
 
+test('sincroniza ventas offline una sola vez, conserva precio y señala faltantes de stock', async (t) => {
+  const f = authenticatedFixture();
+  t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
+  const sale = {
+    id: 'offline-sale-00000001',
+    operationId: 'offline-sale-00000001',
+    cashierUid: 'spoofed-user',
+    cashierName: 'Nombre no verificado',
+    createdAt: new Date().toISOString(),
+    subtotalCents: 1047,
+    totalCents: 1047,
+    method: 'card',
+    receivedCents: 1047,
+    changeCents: 0,
+    details: [{
+      productId: 'PROD009', name: 'Fideos spaghetti', brand: 'Don Vittorio',
+      presentation: '500 g', category: 'Abarrotes', quantity: 3,
+      unitPriceCents: 349, subtotalCents: 1047,
+    }],
+  };
+  const route = () => request(f.app).post('/api/sales/sync-offline')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send({ deviceId: 'terminal-a', sales: [sale] });
+  const first = await route();
+  assert.equal(first.status, 200);
+  assert.equal(first.body.data.receipts[0].duplicate, false);
+  assert.equal(first.body.data.conflicts[0].shortageQuantity, 1);
+  const stored = f.app.locals.centralDb.prepare('SELECT * FROM sales WHERE id=?').get(sale.id);
+  assert.equal(stored.cashier_uid, 'cashier-a');
+  assert.equal(stored.cashier_name, 'Cajera A');
+  assert.equal(stored.device_id, 'terminal-a');
+  const detail = f.app.locals.centralDb.prepare('SELECT * FROM sale_details WHERE sale_id=?').get(sale.id);
+  assert.equal(detail.unit_price_cents, 349);
+  assert.equal(f.app.locals.centralDb.prepare("SELECT stock FROM products WHERE id='PROD009'").get().stock, 0);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_conflicts WHERE sale_id=?').get(sale.id).n, 1);
+
+  const retry = await route();
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.data.receipts[0].duplicate, true);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM sales WHERE id=?').get(sale.id).n, 1);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM inventory_conflicts WHERE sale_id=?').get(sale.id).n, 1);
+});
+
+test('rechaza ventas offline con datos inconsistentes y solo admin puede resolver conflictos', async (t) => {
+  const f = authenticatedFixture();
+  t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
+  const invalid = await request(f.app).post('/api/sales/sync-offline')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send({ deviceId: 'terminal-a', sales: [{ id: 'bad-sale-000000001', operationId: 'bad-sale-000000001' }] });
+  assert.equal(invalid.status, 400);
+
+  const conflict = f.app.locals.centralDb.prepare(`INSERT INTO inventory_conflicts
+    (sale_id,product_id,product_name,requested_quantity,available_stock,shortage_quantity,
+     cashier_uid,cashier_name,device_id,created_at)
+    VALUES('sale-1','PROD009','Fideos',2,1,1,'cashier-a','Cajero A','terminal-a',?)`)
+    .run(new Date().toISOString());
+  const forbidden = await request(f.app).post(`/api/inventory/conflicts/${conflict.lastInsertRowid}/resolve`)
+    .set('authorization', 'Bearer cashier-a-token').send({});
+  assert.equal(forbidden.status, 403);
+  const resolved = await request(f.app).post(`/api/inventory/conflicts/${conflict.lastInsertRowid}/resolve`)
+    .set('authorization', 'Bearer admin-token').send({});
+  assert.equal(resolved.status, 200);
+  const pending = await request(f.app).get('/api/inventory/conflicts').set('authorization', 'Bearer cashier-a-token');
+  assert.equal(pending.body.data.length, 0);
+});
+
+test('una respuesta perdida después de un cobro online no duplica la venta al sincronizar offline', async (t) => {
+  const f = authenticatedFixture({ approvalRate: 1 });
+  t.after(() => f.close());
+  await initializeDemo(f, 'admin-token');
+  const saleId = 'offline-charge-key-0001';
+  const charge = cashCharge('PROD014', 550, 1, saleId);
+  const charged = await request(f.app).post('/api/charges')
+    .set('authorization', 'Bearer cashier-a-token')
+    .set('idempotency-key', saleId)
+    .send(charge.payload);
+  assert.equal(charged.body.data.operationId, saleId);
+
+  const synced = await request(f.app).post('/api/sales/sync-offline')
+    .set('authorization', 'Bearer cashier-a-token')
+    .send({
+      deviceId: 'terminal-a',
+      sales: [{
+        id: saleId, operationId: saleId, createdAt: charged.body.data.createdAt,
+        subtotalCents: 550, totalCents: 550, method: 'cash',
+        receivedCents: 550, changeCents: 0,
+        details: [{ productId: 'PROD014', name: 'Atún en agua', quantity: 1,
+          unitPriceCents: 550, subtotalCents: 550 }],
+      }],
+    });
+  assert.equal(synced.status, 200);
+  assert.equal(synced.body.data.receipts[0].duplicate, true);
+  assert.equal(f.app.locals.centralDb.prepare('SELECT COUNT(*) AS n FROM sales WHERE id=?').get(saleId).n, 1);
+  assert.equal(f.app.locals.centralDb.prepare("SELECT stock FROM products WHERE id='PROD014'").get().stock, 40);
+});
+
 test('dos ventas simultáneas de las últimas unidades no provocan stock negativo', async (t) => {
   const f = authenticatedFixture({ approvalRate: 1 });
   t.after(() => f.close());

@@ -7,6 +7,7 @@ import '../../services/catalogo_service.dart';
 import '../../services/central_api_service.dart';
 import '../../services/inventario_service.dart';
 import '../../services/ventas_service.dart';
+import '../../services/sincronizacion_ventas_service.dart';
 
 enum FiltroStock { todos, agotados, pocasExistencias }
 
@@ -23,6 +24,7 @@ class _InventarioScreenState extends State<InventarioScreen> {
   final _service = InventarioService();
   final _busqueda = TextEditingController();
   List<Producto> _productos = [];
+  List<Map<String, dynamic>> _conflictos = [];
   bool _cargando = true;
   String? _error;
   FiltroStock _filtro = FiltroStock.todos;
@@ -52,7 +54,19 @@ class _InventarioScreenState extends State<InventarioScreen> {
       final productos = await _service.obtenerProductos(
         busqueda: _busqueda.text,
       );
-      if (mounted) setState(() => _productos = productos);
+      List<Map<String, dynamic>> conflicts = _conflictos;
+      if (centralSyncEnabled) {
+        try {
+          conflicts = await CentralApiService.instance
+              .obtenerConflictosInventario();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _productos = productos;
+          _conflictos = conflicts;
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(
@@ -99,6 +113,19 @@ class _InventarioScreenState extends State<InventarioScreen> {
     }
   }
 
+  Future<void> _marcarConflictoRevisado(Map<String, dynamic> conflicto) async {
+    if (!_esAdmin) return;
+    try {
+      await CentralApiService.instance.resolverConflictoInventario(
+        conflicto['id'],
+      );
+      await SincronizacionVentasService.instance.actualizarEstado();
+      await _cargar();
+    } catch (error) {
+      if (mounted) _mensaje(error.toString(), error: true);
+    }
+  }
+
   List<Producto> get _filtrados => switch (_filtro) {
     FiltroStock.todos => _productos,
     FiltroStock.agotados => _productos.where((p) => p.agotado).toList(),
@@ -138,8 +165,8 @@ class _InventarioScreenState extends State<InventarioScreen> {
         resultado.yaInicializado
             ? 'El stock demo central ya estaba inicializado; no se hicieron cambios.'
             : 'Inicialización ${centralSyncEnabled ? 'central' : 'local'} completada: '
-                '${resultado.inicializados} productos, '
-                '${resultado.movimientosCreados} movimientos ficticios.',
+                  '${resultado.inicializados} productos, '
+                  '${resultado.movimientosCreados} movimientos ficticios.',
       );
     } catch (error) {
       if (mounted) _mensaje(error.toString(), error: true);
@@ -295,6 +322,38 @@ class _InventarioScreenState extends State<InventarioScreen> {
                         : 'Preparar stock demo local',
                   ),
                 ),
+              ),
+            ),
+          if (centralSyncEnabled && _conflictos.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 210),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _conflictos.length,
+                itemBuilder: (context, index) {
+                  final conflict = _conflictos[index];
+                  return Card(
+                    margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                    color: colors.errorContainer,
+                    child: ListTile(
+                      leading: const Icon(Icons.warning_amber_rounded),
+                      title: Text(
+                        'Diferencia de stock: ${conflict['productName']}',
+                      ),
+                      subtitle: Text(
+                        'Venta ${conflict['saleId']} · faltaron ${conflict['shortageQuantity']} unidad(es). Ajusta el inventario y luego marca revisado.',
+                      ),
+                      trailing: _esAdmin
+                          ? IconButton(
+                              tooltip: 'Marcar revisado',
+                              onPressed: () =>
+                                  _marcarConflictoRevisado(conflict),
+                              icon: const Icon(Icons.check_circle_outline),
+                            )
+                          : null,
+                    ),
+                  );
+                },
               ),
             ),
           Expanded(
