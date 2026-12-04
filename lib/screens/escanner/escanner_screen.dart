@@ -116,26 +116,6 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
     }
   }
 
-  Future<void> _cambiarModoEscaneo(bool usarCodigoBarras) async {
-    if (_seleccionados.isNotEmpty || _analizando || _capturando) return;
-    final camara = _camera;
-    if (_modoCodigoBarras && camara != null) {
-      await _detenerStreamCodigo(camara);
-    }
-    if (!mounted) return;
-    setState(() {
-      _modoCodigoBarras = usarCodigoBarras;
-      _fotoCapturada = null;
-      _resultado = null;
-      _codigoEscaneado = null;
-      _productoCodigoEncontrado = null;
-      _codigoNoEncontrado = false;
-      _errorCodigo = null;
-      _formatoCodigoNoCompatible = false;
-      _errorReconocimiento = null;
-    });
-  }
-
   Future<void> _iniciarStreamCodigo(CameraController camara) async {
     if (!mounted ||
         !identical(_camera, camara) ||
@@ -438,7 +418,7 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
         texto.contains('appcheck') ||
         texto.contains('attestation') ||
         texto.contains('debug token')) {
-      return 'Firebase AI Logic necesita autorizar esta instalación. Revisa App Check y registra el token de depuración.';
+      return 'Este dispositivo aún no está autorizado para conectarse con Gemini. Registra su token de depuración en Firebase App Check y vuelve a abrir la app.';
     }
     if (texto.contains('genai config not found') ||
         texto.contains('firebase ai logic has not been set up') ||
@@ -686,25 +666,9 @@ class _PantallaEscaneoState extends State<PantallaEscaneo>
                     ),
                   ),
                   const SizedBox(height: 10),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(
-                        value: false,
-                        icon: Icon(Icons.photo_camera_outlined),
-                        label: Text('Foto Gemini'),
-                      ),
-                      ButtonSegment(
-                        value: true,
-                        icon: Icon(Icons.qr_code_scanner),
-                        label: Text('Código de barras'),
-                      ),
-                    ],
-                    selected: {_modoCodigoBarras},
-                    onSelectionChanged:
-                        _seleccionados.isEmpty && !_analizando && !_capturando
-                        ? (seleccion) =>
-                              unawaited(_cambiarModoEscaneo(seleccion.first))
-                        : null,
+                  Text(
+                    'Toma una foto para identificar productos del catálogo.',
+                    style: tema.textTheme.bodyMedium,
                   ),
                 ],
               ),
